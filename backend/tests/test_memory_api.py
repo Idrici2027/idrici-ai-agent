@@ -32,7 +32,10 @@ def test_memory_crud():
     assert client.put(f"/memories/{item['id']}",
                       json={"content": "new"}).json()["content"] == "new"
     assert client.delete(f"/memories/{item['id']}").status_code == 200
-    assert client.delete(f"/memories/{item['id']}").status_code == 404
+    # B128A: تكرار الحذف النهائي آمن (نجاح بلا أثر)، ومعرّف لم يوجد قط 404.
+    again = client.delete(f"/memories/{item['id']}")
+    assert again.status_code == 200 and again.json()["already_deleted"] is True
+    assert client.delete("/memories/987654").status_code == 404
 
 
 def test_api_key_enforced(monkeypatch):
