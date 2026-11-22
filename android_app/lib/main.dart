@@ -3,10 +3,15 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'backup/backup_migration_startup_recovery.dart'
+    show MigrationStartupRecovery;
 import 'home_screen.dart';
 
-void main() {
-  runZonedGuarded(() {
+/// [migrationRecovery] (optional): the existing migration recovery, run once
+/// before the app starts using the Live database. It never throws; if it
+/// cannot finish, recovery files are preserved and the next start retries.
+void main({MigrationStartupRecovery? migrationRecovery}) {
+  runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
 
     // An unexpected error must never close the app.
@@ -17,6 +22,10 @@ void main() {
       debugPrint('Unhandled error: $error\n$stack');
       return true;
     };
+
+    try {
+      await migrationRecovery?.run();
+    } catch (_) {}
 
     runApp(const IdriciApp());
   }, (error, stack) {

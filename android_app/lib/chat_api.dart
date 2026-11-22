@@ -62,11 +62,15 @@ class SavedMemory {
     required this.id,
     required this.content,
     required this.category,
+    this.createdAt,
   });
 
   final int id;
   final String content;
   final String category;
+
+  /// تاريخ إنشاء الذكرى على الخادم (UTC) إن أعاده الخادم، وإلا null (B122).
+  final DateTime? createdAt;
 
   bool get isLearned => category == 'learned';
 
@@ -75,14 +79,136 @@ class SavedMemory {
       id: (json['id'] as num?)?.toInt() ?? 0,
       content: json['content']?.toString() ?? '',
       category: json['category']?.toString() ?? 'note',
+      createdAt: _epochSecondsToUtc(json['created']),
+    );
+  }
+}
+
+/// تجربة محفوظة على الخادم كما يعيدها `GET /experiences` (B123). نموذج قراءة
+/// فقط بحقول الخادم نفسها؛ لا يُحوَّل إلى نموذج الهاتف ولا يُنسخ إليه.
+class SavedExperience {
+  const SavedExperience({
+    required this.id,
+    required this.title,
+    required this.content,
+    required this.category,
+    required this.outcome,
+    this.conversationId,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  /// معرّف الخادم (عدد صحيح)؛ لا يختلط بمعرّفات الهاتف النصية.
+  final int id;
+  final String title;
+  final String content;
+
+  /// حالة التجربة على الخادم: verified / proposed / failed / useful.
+  final String category;
+
+  /// نص النتيجة كما سجّله الخادم (قد يكون فارغاً).
+  final String outcome;
+
+  /// المحادثة التي نشأت منها التجربة (علاقتها الأصلية على الخادم) إن وُجدت.
+  final String? conversationId;
+
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory SavedExperience.fromJson(Map<String, dynamic> json) {
+    final conv = json['conversation_id']?.toString();
+    return SavedExperience(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      title: json['title']?.toString() ?? '',
+      content: json['content']?.toString() ?? '',
+      category: json['category']?.toString() ?? 'proposed',
+      outcome: json['outcome']?.toString() ?? '',
+      conversationId: conv == null || conv.isEmpty ? null : conv,
+      createdAt: _epochSecondsToUtc(json['created']),
+      updatedAt: _epochSecondsToUtc(json['updated']),
+    );
+  }
+}
+
+/// مهارة محفوظة على الخادم كما يعيدها `GET /skills` (B124). نموذج قراءة فقط
+/// بحقول الخادم نفسها؛ لا يُحوَّل إلى نموذج الهاتف ولا يُنسخ إليه. الخادم لا
+/// يعيد هنا مصدر تعلّم ولا حالة تعطيل؛ الإصدارات والتشغيلات في نقاط منفصلة.
+class SavedSkill {
+  const SavedSkill({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.content,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  /// معرّف الخادم (عدد صحيح)؛ لا يختلط بمعرّفات الهاتف النصية.
+  final int id;
+  final String name;
+  final String description;
+
+  /// نص المهارة الحالي (خطتها) كما هو على الخادم.
+  final String content;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory SavedSkill.fromJson(Map<String, dynamic> json) {
+    return SavedSkill(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      content: json['content']?.toString() ?? '',
+      createdAt: _epochSecondsToUtc(json['created']),
+      updatedAt: _epochSecondsToUtc(json['updated']),
+    );
+  }
+}
+
+/// يحوّل ثواني العصر التي يخزّنها الخادم (`created REAL`) إلى وقت UTC،
+/// أو null إن كانت القيمة غائبة أو غير صالحة.
+DateTime? _epochSecondsToUtc(Object? raw) {
+  if (raw is! num || !raw.isFinite || raw <= 0) return null;
+  return DateTime.fromMillisecondsSinceEpoch((raw * 1000).round(), isUtc: true);
+}
+
+/// حالة التعلم التلقائي كما يعيدها الخادم (B119).
+class LearningSettingsState {
+  const LearningSettingsState({
+    required this.autoLearn,
+    required this.lockedByAdmin,
+    required this.effective,
+  });
+
+  /// إعداد المستخدم المحفوظ: هل التعلم التلقائي مفعّل؟
+  final bool autoLearn;
+
+  /// قفل المسؤول على الخادم (IDRICI_AUTO_LEARN=0) يعلو إعداد المستخدم.
+  final bool lockedByAdmin;
+
+  /// هل يكتسب الوكيل معلومات جديدة فعلاً الآن؟
+  final bool effective;
+
+  factory LearningSettingsState.fromJson(Map<String, dynamic> json) {
+    return LearningSettingsState(
+      autoLearn: json['auto_learn'] != false,
+      lockedByAdmin: json['locked_by_admin'] == true,
+      effective: json['effective'] != false,
     );
   }
 }
 
 class ChatApiException implements Exception {
-  ChatApiException(this.message);
+  ChatApiException(this.message, {this.offline = false, this.statusCode});
 
   final String message;
+
+  /// true حين تعذّر الوصول إلى الخادم أصلاً (انقطاع/مهلة)، لا حين ردّ برفض
+  /// (B127B1). عليه يُسجَّل تغيير الحالة معلّقاً بدل عدّه فشلاً.
+  final bool offline;
+
+  /// رمز HTTP حين ردّ الخادم برفض (B127B2)، وإلا null.
+  final int? statusCode;
 
   @override
   String toString() => message;
@@ -139,6 +265,15 @@ class ChatApi {
               )
               .timeout(const Duration(seconds: 90));
           break;
+        case 'PUT':
+          response = await http
+              .put(
+                uri,
+                headers: _headers,
+                body: jsonEncode(body ?? {}),
+              )
+              .timeout(const Duration(seconds: 90));
+          break;
         case 'PATCH':
           response = await http
               .patch(
@@ -158,7 +293,7 @@ class ChatApi {
       }
     } catch (e) {
       if (e is ChatApiException) rethrow;
-      throw ChatApiException('تعذر الاتصال بالخادم: $e');
+      throw ChatApiException('تعذر الاتصال بالخادم: $e', offline: true);
     }
 
     final responseBody = utf8.decode(response.bodyBytes);
@@ -176,7 +311,7 @@ class ChatApi {
       final detail =
           data['detail']?.toString() ??
           'HTTP ${response.statusCode}';
-      throw ChatApiException(detail);
+      throw ChatApiException(detail, statusCode: response.statusCode);
     }
 
     return data;
@@ -306,8 +441,102 @@ class ChatApi {
         .toList();
   }
 
+  /// تجارب الخادم (B123): القراءة فقط عبر النقطة الموجودة `GET /experiences`.
+  Future<List<SavedExperience>> listExperiences() async {
+    final data = await _request('GET', _endpoint('/experiences'));
+    final items = data['experiences'];
+    if (items is! List) return [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(SavedExperience.fromJson)
+        .toList();
+  }
+
+  /// مهارات الخادم (B124): القراءة فقط عبر النقطة الموجودة `GET /skills`.
+  Future<List<SavedSkill>> listSkills() async {
+    final data = await _request('GET', _endpoint('/skills'));
+    final items = data['skills'];
+    if (items is! List) return [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(SavedSkill.fromJson)
+        .toList();
+  }
+
+  /// تاريخ مهارة الخادم: إصداراتها ونتائجها ومقترحاتها (قراءة فقط، B95).
+  Future<Map<String, dynamic>> skillHistory(int id) =>
+      _request('GET', _endpoint('/skills/$id/history'));
+
+  /// تقييم مهارة الخادم من سجل تشغيلها وبؤر الإخفاق (قراءة فقط، B83).
+  Future<Map<String, dynamic>> skillEvaluation(int id) =>
+      _request('GET', _endpoint('/skills/$id/evaluation'));
+
+  /// آخر تشغيلات مهارة الخادم بنتائجها وإخفاقاتها (قراءة فقط، B83).
+  Future<Map<String, dynamic>> skillRuns(int id, {int limit = 20}) =>
+      _request(
+          'GET', _endpoint('/skills/$id/runs', query: {'limit': '$limit'}));
+
+  /// سجل تفعيل مهارة الخادم ورجوعاتها (قراءة فقط، B94).
+  Future<Map<String, dynamic>> skillActivations(int id, {int limit = 20}) =>
+      _request('GET',
+          _endpoint('/skills/$id/activations', query: {'limit': '$limit'}));
+
   Future<void> deleteMemory(int id) async {
     await _request('DELETE', _endpoint('/memories/$id'));
+  }
+
+  /// حذف نهائي لعنصر على الخادم (B128A): `DELETE /<collection>/<id>`، مع
+  /// `request_id` و`shared_id` اختياريين يُسجَّلان مع أثر الحذف. الخادم يعدّ
+  /// تكرار الحذف نجاحاً (`already_deleted`). [collection] هو `memories` أو
+  /// `experiences` أو `skills`. لا مسار حذف جديد في الخادم: النقاط الموجودة
+  /// نفسها.
+  ///
+  /// B128A2: يعيد ردّ الخادم نفسه (`verified` و`already_deleted`)؛ لا يُعدّ
+  /// الحذف مؤكَّداً إلا إذا أعاد الخادم `verified: true`.
+  Future<Map<String, dynamic>> deleteServerItem(String collection, int id,
+      {String? requestId, String? sharedId}) {
+    final query = <String, String>{
+      if (requestId != null && requestId.isNotEmpty) 'request_id': requestId,
+      if (sharedId != null && sharedId.isNotEmpty) 'shared_id': sharedId,
+    };
+    return _request('DELETE',
+        _endpoint('/$collection/$id', query: query.isEmpty ? null : query));
+  }
+
+  /// يضبط حالة عنصر عقل على الخادم: [state] هو `disabled` أو `active` (B127B2).
+  /// [collection] هو `memories` أو `experiences` أو `skills`. لا حذف هنا.
+  /// العقد المفترض: `PATCH /<collection>/<id>/state` بجسم
+  /// `{"state": ..., "requested_at": <ISO UTC>}`؛ الخادم الذي يدعم الطابع
+  /// يتجاهل الطلب الأقدم من حالته الحالية. 2xx هو التأكيد، وإن أعاد الخادم
+  /// `state` فيجب أن يطابق المطلوب وإلا يُعدّ الطلب غير مؤكَّد.
+  Future<void> setServerItemState(
+      String collection, int id, String state, DateTime requestedAt) async {
+    final data = await _request('PATCH', _endpoint('/$collection/$id/state'),
+        body: {
+          'state': state,
+          'requested_at': requestedAt.toUtc().toIso8601String(),
+        });
+    final echoed = data['state'];
+    if (echoed != null && echoed != state) {
+      throw ChatApiException('الخادم لم يؤكد الحالة المطلوبة.');
+    }
+  }
+
+  /// حالة التعلم التلقائي المحفوظة على الخادم (B119).
+  Future<LearningSettingsState> getLearningSettings() async {
+    final data = await _request('GET', _endpoint('/learning/settings'));
+    return LearningSettingsState.fromJson(data);
+  }
+
+  /// يشغّل التعلم التلقائي أو يوقفه مؤقتاً؛ الخادم يحفظه بشكل دائم
+  /// ويطبّقه على اكتساب المعلومات الجديدة فقط (B119).
+  Future<LearningSettingsState> setAutoLearn(bool enabled) async {
+    final data = await _request(
+      'PUT',
+      _endpoint('/learning/settings'),
+      body: {'auto_learn': enabled},
+    );
+    return LearningSettingsState.fromJson(data);
   }
 
   /// Send a message and return the assistant reply.
@@ -317,6 +546,7 @@ class ChatApi {
     String? imageBase64,
     bool fromVoice = false,
     String? conversationId,
+    List<Map<String, Object?>>? localContext,
   }) async {
     final real = previous.where((m) => !m.isError).toList();
 
@@ -339,6 +569,13 @@ class ChatApi {
         'conversation_id': conversationId,
       if (imageBase64 != null && imageBase64.isNotEmpty)
         'image': imageBase64,
+      // B126: عناصر العقل المحلي. لا يُمرَّر هنا إلا ما أجازته بوابة الخصوصية
+      // (BrainContextSharingPolicy)؛ القائمة الفارغة أو null = لا يُرسل شيء،
+      // ولا حقل موافقة. الخادم يتجاهلها أصلاً بلا موافقة صريحة في الطلب.
+      if (localContext != null && localContext.isNotEmpty) ...{
+        'local_context': localContext,
+        'local_context_consent': true,
+      },
     };
 
     final data = await _request(
