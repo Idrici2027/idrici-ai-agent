@@ -1,0 +1,44 @@
+PASS المخطط v1+v2 فقط: لا ترحيلة ولا جدول جديد
+PASS استُخرج استعلام الادّعاء حرفياً من Dart
+PASS claimQuery على memories: يجد المدّعي الآخر فقط
+PASS claimQuery على memories: لا يعدّ العنصر نفسه مدّعياً
+PASS claimQuery على memories: معرّف غير مدَّعى لا يُعيد شيئاً (وmetadata الشاذة لا تكسر)
+PASS claimQuery على knowledge: يجد المدّعي الآخر فقط
+PASS claimQuery على knowledge: لا يعدّ العنصر نفسه مدّعياً
+PASS claimQuery على knowledge: معرّف غير مدَّعى لا يُعيد شيئاً (وmetadata الشاذة لا تكسر)
+PASS claimQuery على experiences: يجد المدّعي الآخر فقط
+PASS claimQuery على experiences: لا يعدّ العنصر نفسه مدّعياً
+PASS claimQuery على experiences: معرّف غير مدَّعى لا يُعيد شيئاً (وmetadata الشاذة لا تكسر)
+PASS claimQuery على skills: يجد المدّعي الآخر فقط
+PASS claimQuery على skills: لا يعدّ العنصر نفسه مدّعياً
+PASS claimQuery على skills: معرّف غير مدَّعى لا يُعيد شيئاً (وmetadata الشاذة لا تكسر)
+PASS نصّان متطابقان بلا رابط صريح يبقيان عنصرين مستقلين
+PASS رابط صريح + نسخة الخادم موجودة ← هوية واحدة تحتفظ بمعرّف كل مصدر الأصلي
+PASS نسخة خادم يدّعيها عنصرا هاتف ← تعارض ولا دمج لأيّ منها
+PASS عنصر هاتف يدّعي نسختي خادم ← تعارض ولا دمج
+PASS معرّف مشترك واحد لنسختي هاتف ← تعارض
+PASS انقطاع الخادم=unverified، وغياب النسخة مع خادم متاح=broken (لا دمج في الحالتين)
+PASS تكرار المفتاح نفسه (تحميل متداخل) يُسقط
+PASS معرّف هاتف نصه «7» لا يتصادم مع معرّف خادم 7
+PASS علامات الرابط الشاذة (نوع/طول/متجر/معرّف غير قانوني) تُعدّ «لا رابط»
+PASS تكرار معرّف الخادم نفسه داخل العلامة يُسقط
+PASS BrainIdentityResolver لا يقرأ نصاً ولا اسماً ولا عنواناً
+PASS المرشّح لا يحمل حقل نص أصلاً
+PASS لا LIKE ولا مقارنة تشابه في طبقة الهوية
+PASS المحوّلات لا تمرّر النص أو الاسم أو العنوان
+PASS لا حذف ولا أرشفة ولا تعطيل في الكود الجديد
+PASS الربط لا يغيّر status
+PASS لا جدول ولا ترحيلة ولا قاعدة جديدة
+PASS السجل المعلق لا يتصل بالشبكة
+PASS السجل يرفض تغيير حالة نسخة الخادم افتراضياً (الخادم لا يدعمه)
+PASS التغيير الجديد يستبدل المعلّق بعلامة superseded لا بالحذف
+PASS جدول memories مدعوم في الربط
+PASS جدول knowledge مدعوم في الربط
+PASS جدول experiences مدعوم في الربط
+PASS جدول skills مدعوم في الربط
+PASS اختبار Dart موجود
+PASS brain_item_identity.dart: توازن الأقواس
+PASS brain_pending_state.dart: توازن الأقواس
+PASS brain_panel_identity.dart: توازن الأقواس
+
+OK: 0 failure(s)
