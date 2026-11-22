@@ -16,6 +16,13 @@ dependencies:
   speech_to_text: ^7.0.0
   flutter_tts: ^4.2.0
   path_provider: ^2.1.4
+  # Idrici Brain local database (Part 2A). Pinned below 3.0: the code uses
+  # Database.dispose(), which 3.x renames.
+  sqlite3: '>=2.4.0 <3.0.0'
+  sqlite3_flutter_libs: ^0.5.24
+  # Idrici Brain backup engine (Part 3C1): SHA-256 checksums. Free, Dart-team
+  # package. Version NOT verified against pub.dev (no network when written).
+  crypto: ^3.0.3
 
 dev_dependencies:
   flutter_test:
