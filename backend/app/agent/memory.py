@@ -2,11 +2,21 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, replace
 import re
 import sqlite3
 import time
 import uuid
 from pathlib import Path
+
+from app.agent import (brain_backup_index, composite_planner, context_engine,
+                       decision_brain, deletion_tombstones, failure_log, learning_settings, offline_queue,
+                       project_goals,
+                       procedure_library, quality_evaluation, skill_drafts,
+                       skill_improvement, skill_learning, skill_quality,
+                       task_knowledge)
+from app.providers import health_store as provider_health_store
+from app.providers import settings_store as provider_settings
 
 MAX_MEMORY_CHARS = 2000
 MAX_CONVERSATION_TITLE_CHARS = 80
@@ -27,6 +37,55 @@ MAX_SKILL_CONTENT_CHARS = 4000
 # verified: tested and confirmed | proposed: suggested, NOT verified
 # failed: tried and failed       | useful: helpful information
 EXPERIENCE_CATEGORIES = ("verified", "proposed", "failed", "useful")
+
+# B130 (F-1): حالة عنصر العقل على الخادم. «disabled» لا يُحذف ولا يُنسخ بعيداً،
+# بل يبقى في القوائم والنسخ الاحتياطي ويُستبعد من الاسترجاع والاختيار فقط.
+ITEM_STATES = ("active", "disabled")
+_STATE_TABLES = {"memory": "memories", "experience": "experiences",
+                 "skill": "skills"}
+# أبعد وقت مقبول لطابع طلب الحالة في المستقبل (انحراف ساعة الجهاز)؛ طابع أبعد
+# منه كان سيجمّد حالة العنصر أمام كل الطلبات اللاحقة.
+MAX_STATE_FUTURE_SECONDS = 24 * 3600
+# أقصى عدد إصدارات مهارة تُحمل في النسخة الاحتياطية (يطابق فهرس B129A).
+MAX_BACKUP_VERSIONS_PER_SKILL = 50
+MAX_IMPORT_TOMBSTONES = 5000
+
+
+class ItemDeletedError(LookupError):
+    """العنصر المطلوب تغيير حالته محذوف نهائياً (يُترجم إلى 410)."""
+
+
+def parse_requested_at(value, now: float | None = None) -> float:
+    """يحوّل طابع طلب الحالة إلى ثوانٍ (UTC). الفارغ = الآن.
+
+    يقبل رقماً (ثوانٍ) أو نص ISO 8601 (`Z` أو إزاحة). النص غير الصالح أو
+    الطابع البعيد في المستقبل يُرفض بـ`ValueError` ولا يُصحَّح بصمت.
+    """
+    from datetime import datetime, timezone
+
+    now = time.time() if now is None else now
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return now
+    if isinstance(value, bool):
+        raise ValueError("requested_at is invalid")
+    if isinstance(value, (int, float)):
+        ts = float(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            raise ValueError("requested_at is invalid") from None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        ts = parsed.timestamp()
+    else:
+        raise ValueError("requested_at is invalid")
+    if ts != ts or ts < 0 or ts > now + MAX_STATE_FUTURE_SECONDS:
+        raise ValueError("requested_at is out of range")
+    return ts
 
 _DIACRITICS = re.compile("[\u064b-\u0652\u0640]")
 _TOKEN = re.compile(r"\w+", re.UNICODE)
@@ -88,6 +147,107 @@ def is_history_question(text: str) -> bool:
         return True
     return (any(w in norm for w in _CONV_WORDS)
             and any(w in norm for w in _PAST_WORDS))
+
+
+# --- relevance gate and de-duplication for retrieved knowledge ------------
+# Function words carry no topic: matching them would pull in unrelated
+# items. They are dropped from the query before retrieval is judged.
+_STOP = frozenset(
+    normalize(w) for w in (
+        "ما ماذا من هو هي هل في على عن الى مع كان كيف اين متى لماذا هذا هذه "
+        "ذلك التي الذي انا انت نحن لي لك قد لا لم لن ان او ثم كل و يا "
+        "the a an is are was were be of to in on for and or what who whom "
+        "how do does did i you me my we it this that with about can could "
+        "please tell"
+    ).split()
+)
+
+_RECALL_WORDS = (
+    "تتذكر", "تذكر", "تذكرت", "سبق", "اخبرتك", "قلت لك", "ذكرت لك",
+    "remember", "recall", "previously", "earlier", "before", "did i",
+)
+
+
+def query_words(text: str) -> set[str]:
+    """Topic words of a question (function words removed)."""
+    return {t for t in tokens(text) if t not in _STOP}
+
+
+def needs_prior_knowledge(text: str) -> bool:
+    """True when the user is explicitly asking about something remembered."""
+    if is_history_question(text):
+        return True
+    norm = normalize(text or "")
+    return any(w in norm for w in _RECALL_WORDS)
+
+
+@dataclass(frozen=True)
+class RecallLimits:
+    """Caps for what recall may add to the model context (all adjustable).
+
+    Environment variables (read on every call, invalid values ignored):
+    IDRICI_RECALL_MAX_ITEMS, _MAX_MEMORIES, _MAX_EXPERIENCES, _MAX_SKILLS,
+    _MAX_PASSAGES (0 switches that kind off), _MIN_RELEVANCE (0..1: share of
+    the question's topic words an item must contain) and _MAX_CHARS (size
+    budget of the retrieved items; the conversation index is separate) and
+    _LEARNING_WEIGHT (0..1, effect of recorded usefulness on the ranking).
+    """
+
+    max_items: int = 12
+    max_memories: int = 8
+    max_experiences: int = 4
+    max_skills: int = 3
+    max_passages: int = 5
+    min_relevance: float = 0.34
+    max_chars: int = 6000
+    # How strongly recorded usefulness reorders results (0 = ignore it).
+    learning_weight: float = 0.3
+
+    @classmethod
+    def from_env(cls) -> "RecallLimits":
+        base = cls()
+        values = {}
+        for field, caster, high in (
+            ("max_items", int, 100), ("max_memories", int, 100),
+            ("max_experiences", int, 100), ("max_skills", int, 100),
+            ("max_passages", int, 100), ("min_relevance", float, 1.0),
+            ("max_chars", int, 100000), ("learning_weight", float, 1.0),
+        ):
+            raw = os.getenv(f"IDRICI_RECALL_{field.upper()}")
+            if raw is None or not raw.strip():
+                continue
+            try:
+                value = caster(raw.strip())
+            except ValueError:
+                continue
+            if 0 <= value <= high:
+                values[field] = value
+        return replace(base, **values)
+
+
+class _Seen:
+    """Rejects an item that repeats (or is contained in) an earlier one."""
+
+    def __init__(self) -> None:
+        self._keys: list[str] = []
+        self._sets: list[set[str]] = []
+
+    def add(self, text: str) -> bool:
+        key = " ".join(normalize(text or "").split())[:300]
+        words = tokens(key)
+        if not key or not words:
+            return False
+        for old, old_words in zip(self._keys, self._sets):
+            if key == old or (
+                min(len(key), len(old)) >= 12 and (key in old or old in key)
+            ):
+                return False
+            union = len(words | old_words)
+            if union and len(words & old_words) / union >= 0.8:
+                return False
+        self._keys.append(key)
+        self._sets.append(words)
+        return True
 
 
 def _day(ts: float) -> str:
@@ -187,6 +347,425 @@ class MemoryStore:
                 "CREATE INDEX IF NOT EXISTS idx_skills_owner_updated "
                 "ON skills(owner_id, updated DESC)"
             )
+            # --- recall feedback (B79): was retrieved knowledge useful? ---
+            # Additive tables; the memories / experiences / skills /
+            # messages they point to are never modified.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS recall_feedback ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "owner_id TEXT NOT NULL,"
+                "kind TEXT NOT NULL,"
+                "item_id INTEGER NOT NULL,"
+                "useful INTEGER NOT NULL,"
+                "conversation_id TEXT,"
+                "created REAL NOT NULL)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS recall_stats ("
+                "owner_id TEXT NOT NULL,"
+                "kind TEXT NOT NULL,"
+                "item_id INTEGER NOT NULL,"
+                "useful INTEGER NOT NULL DEFAULT 0,"
+                "not_useful INTEGER NOT NULL DEFAULT 0,"
+                "importance REAL NOT NULL DEFAULT 0.5,"
+                "last_used REAL NOT NULL,"
+                "PRIMARY KEY(owner_id, kind, item_id))"
+            )
+            # --- skill versions and run log (B83), additive ---
+            skill_quality.ensure_tables(conn)
+            # --- إخفاقات التنفيذ والدروس (B87)، إضافة فقط ---
+            failure_log.ensure_tables(conn)
+            # --- مقترحات تحسين المهارات غير النشطة (B93)، إضافة فقط ---
+            skill_improvement.ensure_tables(conn)
+            # --- أزمنة الخطوات وتقييمات التحسين وحلقة التعلّم (B96)، إضافة فقط ---
+            skill_learning.ensure_tables(conn)
+            # --- مكتبة الإجراءات: الأنماط ومصادرها (B97)، إضافة فقط ---
+            procedure_library.ensure_tables(conn)
+            # --- الخطط المركّبة ومهامها الفرعية (B98)، إضافة فقط ---
+            composite_planner.ensure_tables(conn)
+            # --- مسودات المهارات الجديدة وسجل تطويرها (B99)، إضافة فقط ---
+            skill_drafts.ensure_tables(conn)
+            # --- معرفة المهام المكتملة وروابطها وتحديثاتها واقتراحاتها (B100)،
+            # --- إضافة فقط
+            task_knowledge.ensure_tables(conn)
+            # --- قرارات عقل القرار ومحاولاته (B101)، إضافة فقط ---
+            decision_brain.ensure_tables(conn)
+            # --- سجل تقييم الجودة ونتائجه واقتراحات مراجعته (B102)، إضافة فقط ---
+            quality_evaluation.ensure_tables(conn)
+            # --- الأهداف ومهامها وسجل تقدمها (B103)، إضافة فقط ---
+            project_goals.ensure_tables(conn)
+            # --- لقطات السياق وسجل تحديثه (B104)، إضافة فقط ---
+            context_engine.ensure_tables(conn)
+            # --- إعدادات مزودي الذكاء الاصطناعي (B105)، إضافة فقط ---
+            provider_settings.ensure_tables(conn)
+            # --- صحة المزودين وحالة الاتصال (B106)، إضافة فقط ---
+            provider_health_store.ensure_tables(conn)
+            # --- طابور المهام المؤجلة التي تحتاج إنترنت (B112)، إضافة فقط ---
+            offline_queue.ensure_tables(conn)
+            # --- إعداد التعلم التلقائي الدائم (B119)، إضافة فقط ---
+            learning_settings.ensure_tables(conn)
+            # --- أثر الحذف النهائي لمنع عودة المحذوف (B128A)، إضافة فقط ---
+            deletion_tombstones.ensure_tables(conn)
+            # --- حالة التعطيل/التفعيل لعناصر العقل (B130)، إضافة أعمدة فقط ---
+            self._ensure_state_columns(conn)
+
+    @staticmethod
+    def _ensure_state_columns(conn: sqlite3.Connection) -> None:
+        """يضيف `state` و`state_at` للجداول الثلاثة إن غابا (آمن للتكرار).
+
+        الصفوف الموجودة تصير `active` بطابع 0، فلا يتغيّر سلوك أي عنصر قائم.
+        """
+        for table in _STATE_TABLES.values():
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            for col, ddl in (
+                ("state", "TEXT NOT NULL DEFAULT 'active'"),
+                ("state_at", "REAL NOT NULL DEFAULT 0"),
+            ):
+                if col in cols:
+                    continue
+                try:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+                except sqlite3.OperationalError as exc:
+                    # عملية أخرى أضافته بين الفحص والإضافة.
+                    if "duplicate column" not in str(exc).lower():
+                        raise
+
+    # ------------------------------------------------ B128A: أثر الحذف
+    def is_deleted(
+        self, kind: str, item_id: int, owner_id: str | None = None
+    ) -> bool:
+        """هل حُذف العنصر نهائياً من قبل؟ (قراءة فقط.)"""
+        conn = self._conn()
+        try:
+            return deletion_tombstones.is_deleted(conn, kind, item_id, owner_id)
+        finally:
+            conn.close()
+
+    def is_shared_id_deleted(self, shared_id: str) -> bool:
+        """هل حُذفت هوية مشتركة (أي نسخة منها على الخادم)؟"""
+        conn = self._conn()
+        try:
+            return deletion_tombstones.is_shared_id_deleted(conn, shared_id)
+        finally:
+            conn.close()
+
+    def complete_deletion(
+        self, kind: str, item_id: int, owner_id: str | None = None
+    ) -> bool:
+        """طلب حذف مكرر لعنصر محذوف أصلاً (B128A1): يعيد التنظيف والتحقق.
+
+        يعيد True فقط إن وُجد أثر الحذف وتحقق اختفاء الصف ومشتقاته؛ ويُنظّف
+        أي يتيم خلّفه مسار قديم. بلا أثر حذف يعيد False (لا يُعلَن نجاح).
+        """
+        table = {"memory": "memories", "experience": "experiences",
+                 "skill": "skills"}.get(kind)
+        if table is None:
+            raise ValueError("unsupported kind")
+        conn = self._conn()
+        try:
+            conn.execute("PRAGMA secure_delete = ON")
+            with conn:
+                if not deletion_tombstones.is_deleted(
+                        conn, kind, item_id, owner_id):
+                    return False
+                deletion_tombstones.finalize(conn, kind, item_id, table)
+        finally:
+            conn.close()
+        return True
+
+    # ------------------------------------------------ B130 (F-1): حالة العنصر
+    def set_item_state(
+        self,
+        kind: str,
+        item_id: int,
+        state: str,
+        requested_at=None,
+        owner_id: str | None = None,
+    ) -> dict | None:
+        """يعطّل عنصراً أو يعيد تفعيله على الخادم دون حذفه (B130).
+
+        * الحالة `active` أو `disabled` فقط؛ لا حذف ولا نسخ هنا.
+        * **الحالة القديمة لا تكتب فوق الأحدث:** يُطبَّق الطلب فقط إن كان
+          طابعه (`requested_at`) أحدث من طابع الحالة الحالية؛ المقارنة والكتابة
+          في جملة واحدة ذرّية. الطلب الأقدم (أو المساوي بحالة مختلفة) يُتجاهل
+          ويُعاد `stale: true` مع الحالة الحالية الفعلية.
+        * طلب بحالة العنصر نفسها يُعدّ مؤكَّداً (`applied: false`, `stale: false`).
+        * العنصر المحذوف نهائياً: `ItemDeletedError` (لا تُعاد حياته)؛ والمعرّف
+          الذي لم يوجد قط: None. المالك مطلوب لغير الذكريات (كما بقية الواجهة).
+        * لا يمسّ `updated` (محتوى العنصر لم يتغيّر).
+        """
+        table = _STATE_TABLES.get(kind)
+        if table is None:
+            raise ValueError("unsupported kind")
+        if state not in ITEM_STATES:
+            raise ValueError("state must be 'active' or 'disabled'")
+        if isinstance(item_id, bool) or not isinstance(item_id, int):
+            raise ValueError("item id is invalid")
+        at = parse_requested_at(requested_at)
+        if kind == "memory":
+            owner_sql, owner_args, tomb_owner = "", (), None
+        else:
+            owner_id = self._validate_owner_id(owner_id)
+            owner_sql, owner_args, tomb_owner = " AND owner_id = ?", (owner_id,), owner_id
+        conn = self._conn()
+        try:
+            with conn:
+                cur = conn.execute(
+                    f"UPDATE {table} SET state = ?, state_at = ? "
+                    f"WHERE id = ?{owner_sql} AND state_at < ?",
+                    (state, at, item_id, *owner_args, at),
+                )
+                row = conn.execute(
+                    f"SELECT state, state_at FROM {table} "
+                    f"WHERE id = ?{owner_sql}", (item_id, *owner_args),
+                ).fetchone()
+                if row is None:
+                    if deletion_tombstones.is_deleted(
+                            conn, kind, item_id, tomb_owner):
+                        raise ItemDeletedError("permanently deleted")
+                    return None
+        finally:
+            conn.close()
+        applied = cur.rowcount > 0
+        return {
+            "id": item_id,
+            "kind": kind,
+            "state": row["state"],
+            "state_at": row["state_at"],
+            "applied": applied,
+            "stale": (not applied) and row["state"] != state,
+        }
+
+    def _import_state(self, kind: str, item_id: int, owner_id: str,
+                      item: dict) -> None:
+        """يحمل حالة «معطَّل» من حمولة الاستعادة إلى عنصر **أُنشئ** للتو (B130).
+
+        بدونه كانت الاستعادة تعيد تفعيل ما عطّله المستخدم بصمت. العنصر القائم
+        على الخادم لا تُمسّ حالته. `active` هي الافتراضية فلا تحتاج كتابة.
+        """
+        if item.get("state") != "disabled":
+            return
+        stamp = item.get("state_at")
+        at = float(stamp) if (isinstance(stamp, (int, float))
+                              and not isinstance(stamp, bool)
+                              and stamp > 0) else None
+        try:
+            self.set_item_state(kind, item_id, "disabled", at,
+                                owner_id=None if kind == "memory" else owner_id)
+        except (ValueError, ItemDeletedError):
+            return
+
+    def _import_tombstones(self, owner_id: str, data: dict) -> tuple[int, int]:
+        """يسجّل علامات الحذف النهائي المحمولة في `brain_index.tombstones` (B130، F-2).
+
+        خادم جديد يستعيد نسخة قديمة كان يعيد المحذوف لأنه لا يعرف إلا علاماته
+        المحلية. الآن تُسجَّل العلامات المحمولة (بلا أي محتوى) قبل استيراد أي
+        عنصر، فيتخطى الاستيراد كل ما حُذف نهائياً.
+
+        ضمانات: * لا يُحذف ولا يُمسّ أي صف حيّ: إن وُجد على الخادم صف حيّ بالمعرّف
+        نفسه فالعلامة **لا تُسجَّل** وتُعدّ في `skipped_live` (قد يكون عنصراً
+        مختلفاً، وحمولة لا تملك حذف بيانات الخادم). * لا يُعاد استعمال المعرّف:
+        يُرفع عدّاد `AUTOINCREMENT` إلى المعرّف المحذوف، فلا يرث عنصر جديد أثر
+        حذف قديم. * العلامة تُنسب للمالك المستورِد (والذكريات بلا مالك).
+        * أي إخفاق في تنظيف مشتقات علامة يُلغي المعاملة كلها (فشل مغلق).
+        يعيد (المسجَّل، المتخطّى لوجود صف حيّ).
+        """
+        index = data.get("brain_index")
+        items = index.get("tombstones") if isinstance(index, dict) else None
+        if not isinstance(items, list):
+            return 0, 0
+        imported = skipped_live = 0
+        conn = self._conn()
+        try:
+            with conn:
+                for t in items[:MAX_IMPORT_TOMBSTONES]:
+                    if not isinstance(t, dict):
+                        continue
+                    kind, tid = t.get("kind"), t.get("id")
+                    table = _STATE_TABLES.get(kind)
+                    if (table is None or isinstance(tid, bool)
+                            or not isinstance(tid, int) or tid <= 0):
+                        continue
+                    if conn.execute(f"SELECT 1 FROM {table} WHERE id = ?",
+                                    (tid,)).fetchone():
+                        skipped_live += 1
+                        continue
+                    tokens_ = []
+                    for key in ("requestId", "sharedId"):
+                        raw = t.get(key)
+                        try:
+                            tokens_.append(deletion_tombstones.clean_token(
+                                raw, key) if isinstance(raw, str) else None)
+                        except ValueError:
+                            tokens_.append(None)
+                    owner = "" if kind == "memory" else owner_id
+                    if deletion_tombstones.record(
+                            conn, kind, tid, owner, tokens_[0], tokens_[1]):
+                        imported += 1
+                    deletion_tombstones.finalize(conn, kind, tid, table)
+                    seq = conn.execute(
+                        "SELECT seq FROM sqlite_sequence WHERE name = ?",
+                        (table,)).fetchone()
+                    if seq is None:
+                        conn.execute("INSERT INTO sqlite_sequence(name, seq)"
+                                     " VALUES (?, ?)", (table, tid))
+                    elif seq[0] < tid:
+                        conn.execute("UPDATE sqlite_sequence SET seq = ? "
+                                     "WHERE name = ?", (tid, table))
+        finally:
+            conn.close()
+        return imported, skipped_live
+
+    def _skill_version_bodies(self, owner_id: str,
+                              skill_ids: list[int]) -> dict[int, list[dict]]:
+        """نصوص إصدارات المهارات للنسخة الاحتياطية (B130، F-4).
+
+        فهرس B129A يحمل مراجع وبصمات فقط؛ ولا يمكن استعادة إصدار من بصمته. لذلك
+        تحمل النسخة نص كل إصدار (الاسم والوصف والمحتوى والسبب والملخّص والوقت)
+        بأرقامه الأصلية، الأقدم أولاً، وبحدّ أحدث `MAX_BACKUP_VERSIONS_PER_SKILL`
+        إصداراً لكل مهارة (القطع يظهر بأن أول رقم محمول أكبر من 1).
+        """
+        out: dict[int, list[dict]] = {}
+        if not skill_ids:
+            return out
+        conn = self._conn()
+        try:
+            for sid in skill_ids:
+                rows = conn.execute(
+                    "SELECT version, name, description, content, reason,"
+                    " summary, created FROM skill_versions"
+                    " WHERE owner_id = ? AND skill_id = ?"
+                    " ORDER BY version DESC LIMIT ?",
+                    (owner_id, sid, MAX_BACKUP_VERSIONS_PER_SKILL),
+                ).fetchall()
+                out[sid] = [dict(r) for r in reversed(rows)]
+        finally:
+            conn.close()
+        return out
+
+    @staticmethod
+    def _clean_imported_versions(raw) -> list[dict]:
+        """يتحقق من إصدارات المهارة المحمولة؛ الفاسد أو السرّي يُتخطّى وحده."""
+        clean: list[dict] = []
+        seen: set[int] = set()
+        if not isinstance(raw, list):
+            return clean
+        for v in raw[:MAX_BACKUP_VERSIONS_PER_SKILL]:
+            if not isinstance(v, dict):
+                continue
+            number = v.get("version")
+            if (isinstance(number, bool) or not isinstance(number, int)
+                    or number < 1 or number > 1_000_000 or number in seen):
+                continue
+            try:
+                name = MemoryStore._clean_field(
+                    str(v.get("name", "")), "Skill name", MAX_SKILL_NAME_CHARS)
+                description = MemoryStore._clean_field(
+                    str(v.get("description", "") or ""), "Skill description",
+                    MAX_SKILL_DESCRIPTION_CHARS, required=False)
+                content = MemoryStore._clean_field(
+                    str(v.get("content", "") or ""), "Skill content",
+                    MAX_SKILL_CONTENT_CHARS, required=False)
+            except ValueError:
+                continue
+            created = v.get("created")
+            clean.append({
+                "version": number, "name": name, "description": description,
+                "content": content,
+                "reason": str(v.get("reason", "") or "")[:200],
+                "summary": str(v.get("summary", "") or "")[:300],
+                "created": (float(created) if isinstance(created, (int, float))
+                            and not isinstance(created, bool) else None),
+            })
+            seen.add(number)
+        clean.sort(key=lambda x: x["version"])
+        return clean
+
+    def _import_new_skill(self, owner_id: str, item: dict) -> tuple[dict, bool, int]:
+        """ينشئ مهارة جديدة من الحمولة بمعرّفها الأصلي وإصداراتها (B130، F-3/F-4).
+
+        معاملة واحدة: صف المهارة ثم إصداراتها بأرقامها الأصلية؛ فلا تبقى مهارة
+        بنصف تاريخها. المعرّف الأصلي يُستعمل إن كان حراً وإلا يُولَّد جديد
+        (والنتيجة الثانية False تُعلم المستدعي بإعادة الترقيم). الثالثة: عدد
+        الإصدارات المستعادة. حمولة بلا إصدارات (نسخة قديمة) تنال إصداراً أولياً
+        واحداً كما يفعل `add_skill`.
+        """
+        name = self._clean_field(str(item.get("name", "")), "Skill name",
+                                 MAX_SKILL_NAME_CHARS)
+        description = self._clean_field(
+            str(item.get("description", "") or ""), "Skill description",
+            MAX_SKILL_DESCRIPTION_CHARS, required=False)
+        content = self._clean_field(
+            str(item.get("content", "") or ""), "Skill content",
+            MAX_SKILL_CONTENT_CHARS, required=False)
+        norm_name = normalize(" ".join(name.split()))
+        versions = self._clean_imported_versions(item.get("versions"))
+        now = time.time()
+        conn = self._conn()
+        try:
+            with conn:
+                wanted = self._free_id(conn, "skills", item.get("id"))
+                if wanted is not None:
+                    skill_id = conn.execute(
+                        "INSERT INTO skills (id, owner_id, name, norm_name,"
+                        " description, content, created, updated)"
+                        " VALUES (?,?,?,?,?,?,?,?)",
+                        (wanted, owner_id, name, norm_name, description,
+                         content, now, now),
+                    ).lastrowid
+                else:
+                    skill_id = conn.execute(
+                        "INSERT INTO skills (owner_id, name, norm_name,"
+                        " description, content, created, updated)"
+                        " VALUES (?,?,?,?,?,?,?)",
+                        (owner_id, name, norm_name, description, content,
+                         now, now),
+                    ).lastrowid
+                if versions:
+                    for v in versions:
+                        conn.execute(
+                            "INSERT INTO skill_versions (owner_id, skill_id,"
+                            " version, name, description, content, reason,"
+                            " summary, created) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (owner_id, skill_id, v["version"], v["name"],
+                             v["description"], v["content"], v["reason"],
+                             v["summary"],
+                             v["created"] if v["created"] is not None else now),
+                        )
+                else:
+                    skill_quality.snapshot_version(
+                        conn, owner_id, skill_id,
+                        {"name": name, "description": description,
+                         "content": content},
+                        reason="Initial version", created=now)
+                out = dict(conn.execute(
+                    "SELECT id, name, description, content, created, updated,"
+                    " state FROM skills WHERE id = ?", (skill_id,)).fetchone())
+        finally:
+            conn.close()
+        return out, wanted is not None, len(versions)
+
+    def _import_blocked(self, kind: str, item: dict, owner_id: str) -> bool:
+        """هل يحمل عنصر الاستيراد هوية حُذفت نهائياً؟ (B128A1، بالهوية فقط.)
+
+        يُفحص المعرّف الأصلي على الخادم (`id`) والهوية المشتركة
+        (`shared_id` أو `sharedId`)؛ فلا تُعيد نسخة احتياطية قديمة العنصر.
+        """
+        raw_id = item.get("id")
+        owner = None if kind == "memory" else owner_id
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+            if self.is_deleted(kind, raw_id, owner):
+                return True
+        for key in ("shared_id", "sharedId"):
+            shared = item.get(key)
+            if isinstance(shared, str):
+                try:
+                    shared = deletion_tombstones.clean_token(shared, key)
+                except ValueError:
+                    continue
+                if shared and self.is_shared_id_deleted(shared):
+                    return True
+        return False
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path)
@@ -205,7 +784,22 @@ class MemoryStore:
             raise ValueError("Secrets are never stored in memory")
         return content
 
-    def add(self, content: str, category: str = "note") -> dict:
+    @staticmethod
+    def _free_id(conn: sqlite3.Connection, table: str, wanted) -> int | None:
+        """المعرّف الأصلي إن كان صالحاً وغير مستعمل في الجدول، وإلا None.
+
+        يُستعمل في الاستعادة لإبقاء هوية العنصر (B130)؛ ولا يُكتب فوق صف قائم.
+        """
+        if isinstance(wanted, bool) or not isinstance(wanted, int) or wanted <= 0:
+            return None
+        taken = conn.execute(
+            f"SELECT 1 FROM {table} WHERE id = ?", (wanted,)).fetchone()
+        return None if taken else wanted
+
+    def add(self, content: str, category: str = "note",
+            item_id: int | None = None) -> dict:
+        """يضيف ذكرى (أو يدمج المكرر نصاً). `item_id` معرّف أصلي اختياري يُستعمل
+        للإدراج الجديد فقط إن كان حراً (استعادة بلا إعادة ترقيم، B130)."""
         content = self._validate(content)
         norm = normalize(content)
         now = time.time()
@@ -222,11 +816,19 @@ class MemoryStore:
                     )
                     new_id = row["id"]
                 else:
-                    new_id = conn.execute(
-                        "INSERT INTO memories (content, norm, category,"
-                        " created, updated) VALUES (?,?,?,?,?)",
-                        (content, norm, category[:40], now, now),
-                    ).lastrowid
+                    wanted = self._free_id(conn, "memories", item_id)
+                    if wanted is not None:
+                        new_id = conn.execute(
+                            "INSERT INTO memories (id, content, norm, category,"
+                            " created, updated) VALUES (?,?,?,?,?,?)",
+                            (wanted, content, norm, category[:40], now, now),
+                        ).lastrowid
+                    else:
+                        new_id = conn.execute(
+                            "INSERT INTO memories (content, norm, category,"
+                            " created, updated) VALUES (?,?,?,?,?)",
+                            (content, norm, category[:40], now, now),
+                        ).lastrowid
         finally:
             conn.close()
         return self.get(new_id)
@@ -235,7 +837,7 @@ class MemoryStore:
         conn = self._conn()
         try:
             row = conn.execute(
-                "SELECT id, content, category, created, updated"
+                "SELECT id, content, category, created, updated, state"
                 " FROM memories WHERE id = ?", (memory_id,)
             ).fetchone()
         finally:
@@ -246,7 +848,7 @@ class MemoryStore:
         conn = self._conn()
         try:
             rows = conn.execute(
-                "SELECT id, content, category, created, updated"
+                "SELECT id, content, category, created, updated, state"
                 " FROM memories ORDER BY updated DESC"
             ).fetchall()
         finally:
@@ -267,16 +869,46 @@ class MemoryStore:
             conn.close()
         return self.get(memory_id) if cur.rowcount else None
 
-    def delete(self, memory_id: int) -> bool:
+    def delete(
+        self,
+        memory_id: int,
+        request_id: str | None = None,
+        shared_id: str | None = None,
+    ) -> bool:
+        """حذف نهائي لذكرى من مستودعها الأصلي (B121).
+
+        B128A: عند الحذف الفعلي يُكتب أثر الحذف (`deletion_tombstones`) في
+        المعاملة نفسها؛ فتكرار الطلب بعدها يُعرف بـ`is_deleted` ويُعدّ نجاحاً
+        بلا أثر جانبي. لا يُكتب أثر لمعرّف لم يوجد قط.
+
+        هذا هو مسار الحذف الوحيد للذكريات (لا مسار مكرر). في معاملة واحدة:
+        يُحذف الصف، وتُحذف البيانات المشتقة منه وهي أحداث وإحصاءات التغذية
+        الراجعة للاسترجاع (`recall_feedback` و`recall_stats`) التي تستند إلى
+        معرّفه. و`secure_delete` يمسح محتوى الصف من صفحات الملف نفسه فلا
+        تحمله نسخة احتياطية لاحقة من ملف القاعدة. التصدير والاسترجاع وسياق
+        الوكيل تقرأ من الجدول مباشرة (لا ذاكرة مؤقتة)، فلا يظهر المحذوف فيها.
+
+        تعيد True إن وُجدت الذكرى وحُذفت؛ والمشتقات اليتيمة تُنظَّف حتى لو
+        لم يوجد الصف (محذوف سابقاً بمسار قديم).
+        """
         conn = self._conn()
         try:
+            conn.execute("PRAGMA secure_delete = ON")
             with conn:
                 cur = conn.execute(
                     "DELETE FROM memories WHERE id=?", (memory_id,)
                 )
+                deleted = cur.rowcount > 0
+                if deleted:
+                    deletion_tombstones.record(
+                        conn, "memory", memory_id, "", request_id, shared_id
+                    )
+                # B128A1: كل المشتقات (مراجع الاسترجاع ولقطات السياق...) ثم
+                # التحقق؛ أي أثر باقٍ يُلغي المعاملة كلها.
+                deletion_tombstones.finalize(conn, "memory", memory_id, "memories")
         finally:
             conn.close()
-        return cur.rowcount > 0
+        return deleted
 
     def search(self, query: str, limit: int = 5) -> list[dict]:
         wanted = tokens(query)
@@ -284,6 +916,8 @@ class MemoryStore:
             return []
         scored = []
         for item in self.list():
+            if item.get("state", "active") != "active":
+                continue  # B130: الذكرى المعطَّلة لا تُسترجع
             have = tokens(item["content"])
             score = sum(
                 1
@@ -584,9 +1218,12 @@ class MemoryStore:
         category: str = "proposed",
         outcome: str = "",
         conversation_id: str | None = None,
+        item_id: int | None = None,
     ) -> dict:
         """
         Store a reusable experience for one owner.
+        `item_id`: معرّف أصلي اختياري (استعادة بلا إعادة ترقيم، B130) يُستعمل
+        إن كان حراً وإلا يُولَّد معرّف جديد.
         Default category is 'proposed' (never assumed verified).
         If conversation_id is given, it must belong to the same owner.
         """
@@ -618,13 +1255,23 @@ class MemoryStore:
                         raise ValueError(
                             "Conversation not found for this owner"
                         )
-                new_id = conn.execute(
-                    "INSERT INTO experiences (owner_id, title, content,"
-                    " category, outcome, conversation_id, created, updated)"
-                    " VALUES (?,?,?,?,?,?,?,?)",
-                    (owner_id, title, content, category, outcome,
-                     conversation_id, now, now),
-                ).lastrowid
+                wanted = self._free_id(conn, "experiences", item_id)
+                if wanted is not None:
+                    new_id = conn.execute(
+                        "INSERT INTO experiences (id, owner_id, title, content,"
+                        " category, outcome, conversation_id, created, updated)"
+                        " VALUES (?,?,?,?,?,?,?,?,?)",
+                        (wanted, owner_id, title, content, category, outcome,
+                         conversation_id, now, now),
+                    ).lastrowid
+                else:
+                    new_id = conn.execute(
+                        "INSERT INTO experiences (owner_id, title, content,"
+                        " category, outcome, conversation_id, created, updated)"
+                        " VALUES (?,?,?,?,?,?,?,?)",
+                        (owner_id, title, content, category, outcome,
+                         conversation_id, now, now),
+                    ).lastrowid
         finally:
             conn.close()
         return self.get_experience(owner_id, new_id)
@@ -635,7 +1282,7 @@ class MemoryStore:
         try:
             row = conn.execute(
                 "SELECT id, title, content, category, outcome,"
-                " conversation_id, created, updated FROM experiences"
+                " conversation_id, created, updated, state FROM experiences"
                 " WHERE id = ? AND owner_id = ?",
                 (experience_id, owner_id),
             ).fetchone()
@@ -706,15 +1353,16 @@ class MemoryStore:
             if category is None:
                 rows = conn.execute(
                     "SELECT id, title, content, category, outcome,"
-                    " conversation_id, created, updated FROM experiences"
-                    " WHERE owner_id = ? ORDER BY updated DESC LIMIT 2000",
+                    " conversation_id, created, updated, state FROM experiences"
+                    " WHERE owner_id = ? AND state = 'active'"
+                    " ORDER BY updated DESC LIMIT 2000",
                     (owner_id,),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT id, title, content, category, outcome,"
-                    " conversation_id, created, updated FROM experiences"
-                    " WHERE owner_id = ? AND category = ?"
+                    " conversation_id, created, updated, state FROM experiences"
+                    " WHERE owner_id = ? AND category = ? AND state = 'active'"
                     " ORDER BY updated DESC LIMIT 2000",
                     (owner_id, category),
                 ).fetchall()
@@ -760,12 +1408,28 @@ class MemoryStore:
                     (owner_id, norm_name),
                 ).fetchone()
                 if row:
+                    before = dict(conn.execute(
+                        "SELECT id, name, description, content, created"
+                        " FROM skills WHERE id = ?", (row["id"],)
+                    ).fetchone())
                     conn.execute(
                         "UPDATE skills SET name = ?, description = ?,"
                         " content = ?, updated = ? WHERE id = ?",
                         (name, description, content, now, row["id"]),
                     )
                     skill_id = row["id"]
+                    after = {**before, "name": name,
+                             "description": description, "content": content}
+                    if after != before:
+                        # Keep the text being replaced as a version.
+                        skill_quality.ensure_first_version(
+                            conn, owner_id, skill_id, before)
+                        skill_quality.snapshot_version(
+                            conn, owner_id, skill_id, after,
+                            reason="Saved again under the same name",
+                            summary=skill_quality.describe_change(
+                                before, after),
+                            created=now)
                 else:
                     skill_id = conn.execute(
                         "INSERT INTO skills (owner_id, name, norm_name,"
@@ -774,28 +1438,52 @@ class MemoryStore:
                         (owner_id, name, norm_name, description,
                          content, now, now),
                     ).lastrowid
+                    skill_quality.snapshot_version(
+                        conn, owner_id, skill_id,
+                        {"name": name, "description": description,
+                         "content": content},
+                        reason="Initial version", created=now)
                 out = conn.execute(
-                    "SELECT id, name, description, content, created, updated"
-                    " FROM skills WHERE id = ?", (skill_id,),
+                    "SELECT id, name, description, content, created, updated,"
+                    " state FROM skills WHERE id = ?", (skill_id,),
                 ).fetchone()
         finally:
             conn.close()
         return dict(out)
 
-    def list_skills(self, owner_id: str, limit: int = 100) -> list[dict]:
+    def list_skills(
+        self, owner_id: str, limit: int = 100, include_disabled: bool = True
+    ) -> list[dict]:
+        """مهارات المالك. المعطَّلة تظهر افتراضياً (للعرض والنسخ الاحتياطي)؛
+        `include_disabled=False` يستبعدها (للاختيار والاسترجاع) (B130)."""
         owner_id = self._validate_owner_id(owner_id)
         limit = max(1, min(int(limit), 200))
         conn = self._conn()
         try:
             rows = conn.execute(
-                "SELECT id, name, description, content, created, updated"
-                " FROM skills WHERE owner_id = ?"
-                " ORDER BY updated DESC LIMIT ?",
+                "SELECT id, name, description, content, created, updated,"
+                " state FROM skills WHERE owner_id = ?"
+                + ("" if include_disabled else " AND state = 'active'")
+                + " ORDER BY updated DESC LIMIT ?",
                 (owner_id, limit),
             ).fetchall()
         finally:
             conn.close()
         return [dict(row) for row in rows]
+
+    def get_skill(self, owner_id: str, skill_id: int) -> dict | None:
+        owner_id = self._validate_owner_id(owner_id)
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                "SELECT id, name, description, content, created, updated,"
+                " state FROM skills WHERE id = ? AND owner_id = ?",
+                (int(skill_id), owner_id),
+            ).fetchone()
+            version = skill_quality.current_version(conn, int(skill_id))
+        finally:
+            conn.close()
+        return {**dict(row), "version": version} if row else None
 
     def search_skills(
         self, owner_id: str, query: str, limit: int = 5
@@ -806,7 +1494,8 @@ class MemoryStore:
             return []
         limit = max(1, min(int(limit), 20))
         scored = []
-        for item in self.list_skills(owner_id, limit=200):
+        for item in self.list_skills(owner_id, limit=200,
+                                     include_disabled=False):
             text = f"{item['name']} {item['description']} {item['content']}"
             score = self._score_text(wanted, text)
             if score:
@@ -843,7 +1532,7 @@ class MemoryStore:
         try:
             rows = conn.execute(
                 "SELECT id, title, content, category, outcome,"
-                " conversation_id, created, updated FROM experiences"
+                " conversation_id, created, updated, state FROM experiences"
                 " WHERE owner_id = ? ORDER BY updated DESC LIMIT ?",
                 (owner_id, limit),
             ).fetchall()
@@ -851,7 +1540,14 @@ class MemoryStore:
             conn.close()
         return [dict(r) for r in rows]
 
-    def delete_experience(self, owner_id: str, experience_id: int) -> bool:
+    def delete_experience(
+        self,
+        owner_id: str,
+        experience_id: int,
+        request_id: str | None = None,
+        shared_id: str | None = None,
+    ) -> bool:
+        """حذف نهائي؛ أثر الحذف يُكتب في المعاملة نفسها (B128A)."""
         owner_id = self._validate_owner_id(owner_id)
         conn = self._conn()
         try:
@@ -860,11 +1556,25 @@ class MemoryStore:
                     "DELETE FROM experiences WHERE id = ? AND owner_id = ?",
                     (experience_id, owner_id),
                 )
+                if cur.rowcount > 0:
+                    deletion_tombstones.record(
+                        conn, "experience", experience_id, owner_id, request_id, shared_id
+                    )
+                    # B128A1: تنظيف المشتقات والتحقق قبل تثبيت المعاملة.
+                    deletion_tombstones.finalize(
+                        conn, "experience", experience_id, "experiences")
         finally:
             conn.close()
         return cur.rowcount > 0
 
-    def delete_skill(self, owner_id: str, skill_id: int) -> bool:
+    def delete_skill(
+        self,
+        owner_id: str,
+        skill_id: int,
+        request_id: str | None = None,
+        shared_id: str | None = None,
+    ) -> bool:
+        """حذف نهائي؛ أثر الحذف يُكتب في المعاملة نفسها (B128A)."""
         owner_id = self._validate_owner_id(owner_id)
         conn = self._conn()
         try:
@@ -873,6 +1583,13 @@ class MemoryStore:
                     "DELETE FROM skills WHERE id = ? AND owner_id = ?",
                     (skill_id, owner_id),
                 )
+                if cur.rowcount > 0:
+                    deletion_tombstones.record(
+                        conn, "skill", skill_id, owner_id, request_id, shared_id
+                    )
+                    # B128A1: الإصدارات والمقترحات والتشغيلات والتفعيلات
+                    # والإخفاقات والتقييمات ومراجع الاسترجاع، ثم التحقق.
+                    deletion_tombstones.finalize(conn, "skill", skill_id, "skills")
         finally:
             conn.close()
         return cur.rowcount > 0
@@ -919,31 +1636,250 @@ class MemoryStore:
             conn.close()
         return items
 
+    # ------------------------------------------- recall feedback (B79)
+
+    _REF_RE = re.compile(r"^(memory|experience|skill|message):([0-9]{1,12})$")
+
+    def _ref_exists(self, conn, owner_id: str, kind: str, item_id: int) -> bool:
+        if kind == "memory":
+            sql, args = "SELECT 1 FROM memories WHERE id = ?", (item_id,)
+        elif kind == "experience":
+            sql = "SELECT 1 FROM experiences WHERE id = ? AND owner_id = ?"
+            args = (item_id, owner_id)
+        elif kind == "skill":
+            sql = "SELECT 1 FROM skills WHERE id = ? AND owner_id = ?"
+            args = (item_id, owner_id)
+        else:
+            sql = ("SELECT 1 FROM conversation_messages AS m JOIN "
+                   "conversations AS c ON c.id = m.conversation_id "
+                   "WHERE m.id = ? AND c.owner_id = ?")
+            args = (item_id, owner_id)
+        return conn.execute(sql, args).fetchone() is not None
+
+    def record_recall_feedback(
+        self,
+        owner_id: str,
+        ref: str,
+        useful: bool,
+        conversation_id: str | None = None,
+    ) -> dict:
+        """
+        Record whether a retrieved item (`ref` = "memory:3", "experience:7",
+        "skill:2" or "message:41") helped answer. Stores the event and
+        updates the item's usage statistics; the item itself is not touched.
+        importance = (useful + 1) / (useful + not_useful + 2).
+        Raises ValueError for a malformed ref or an item that does not exist
+        for this owner, so nothing is ever recorded about invented items.
+        """
+        owner_id = self._validate_owner_id(owner_id)
+        m = self._REF_RE.match((ref or "").strip())
+        if not m:
+            raise ValueError("Invalid recall reference")
+        kind, item_id = m.group(1), int(m.group(2))
+        now = time.time()
+        conn = self._conn()
+        try:
+            if not self._ref_exists(conn, owner_id, kind, item_id):
+                raise ValueError("Recall reference not found")
+            with conn:
+                conn.execute(
+                    "INSERT INTO recall_feedback(owner_id, kind, item_id, "
+                    "useful, conversation_id, created) VALUES (?,?,?,?,?,?)",
+                    (owner_id, kind, item_id, 1 if useful else 0,
+                     conversation_id, now),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO recall_stats(owner_id, kind, "
+                    "item_id, last_used) VALUES (?,?,?,?)",
+                    (owner_id, kind, item_id, now),
+                )
+                col = "useful" if useful else "not_useful"
+                conn.execute(
+                    f"UPDATE recall_stats SET {col} = {col} + 1, "
+                    "last_used = ? WHERE owner_id = ? AND kind = ? "
+                    "AND item_id = ?",
+                    (now, owner_id, kind, item_id),
+                )
+                conn.execute(
+                    "UPDATE recall_stats SET importance = "
+                    "(useful + 1.0) / (useful + not_useful + 2.0) "
+                    "WHERE owner_id = ? AND kind = ? AND item_id = ?",
+                    (owner_id, kind, item_id),
+                )
+            row = conn.execute(
+                "SELECT useful, not_useful, importance, last_used FROM "
+                "recall_stats WHERE owner_id = ? AND kind = ? AND item_id = ?",
+                (owner_id, kind, item_id),
+            ).fetchone()
+        finally:
+            conn.close()
+        return {"ref": f"{kind}:{item_id}", **dict(row)}
+
+    def _recall_boosts(self, owner_id: str, weight: float) -> dict[str, float]:
+        """
+        ref -> ranking adjustment in [-weight, +weight] from recorded
+        feedback. Confidence grows with the number of recorded results
+        (full after 5), so one vote only nudges. Never raises: without
+        stats (or on any error) results keep their plain relevance order.
+        """
+        if weight <= 0:
+            return {}
+        try:
+            conn = self._conn()
+            try:
+                rows = conn.execute(
+                    "SELECT kind, item_id, useful, not_useful, importance "
+                    "FROM recall_stats WHERE owner_id = ?", (owner_id,),
+                ).fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return {}
+        out: dict[str, float] = {}
+        for r in rows:
+            total = r["useful"] + r["not_useful"]
+            confidence = min(1.0, total / 5.0)
+            out[f"{r['kind']}:{r['item_id']}"] = (
+                weight * (2.0 * r["importance"] - 1.0) * confidence
+            )
+        return out
+
     def build_recall_context(
         self,
         owner_id: str,
         query: str,
         exclude_conversation_id: str | None = None,
-        max_chars: int = 6000,
+        max_chars: int | None = None,
         history_question: bool = False,
+        limits: RecallLimits | None = None,
+        refs_out: list[str] | None = None,
     ) -> str | None:
         """
-        One text block with everything relevant the agent already knows:
-        saved memories, earlier conversations, experiences and skills.
+        One text block with what the agent already knows that is RELEVANT to
+        `query`: saved memories, earlier conversations, experiences, skills.
 
+        Retrieved items from all kinds compete in ONE ranking (share of the
+        question's topic words they contain, then verified-before-failed,
+        then recency). Items below `limits.min_relevance`, repeats of a
+        better-ranked item, and anything over the total / per-kind caps are
+        left out; when the character budget runs out the lowest-ranked items
+        go first. Every kept item ends with its source. `limits` defaults to
+        RecallLimits.from_env(); `max_chars` (if given) overrides its budget.
+        `refs_out` (a list) receives the ref (`kind:id`) of every kept item.
         Always lists the titles of earlier conversations so the agent knows
-        they exist; when `history_question` is true (the user asks about
-        earlier chats) it also gets an excerpt of the most recent ones.
-        Returned as untrusted DATA. Returns None when there is nothing.
+        they exist; when `history_question` is true it also gets an excerpt
+        of the most recent ones. Returned as untrusted DATA. Returns None
+        when there is nothing.
         """
         owner_id = self._validate_owner_id(owner_id)
-        sections: list[str] = []
+        limits = limits or RecallLimits.from_env()
+        budget = limits.max_chars if max_chars is None else max_chars
+        if history_question:
+            budget = max(budget, 9000)
 
-        facts = self.search(query, limit=8)
-        if facts:
+        words = query_words(query)
+        topic = " ".join(sorted(words))
+        needed = 2 if len(words) >= 4 else 1
+        order = {"verified": 0, "useful": 1, "proposed": 2, "failed": 3}
+
+        # (kind, ratio, category order, -updated, dedup text, line)
+        cands: list[tuple] = []
+
+        def consider(kind, ref, text, rank_text, category, updated, line):
+            score = self._score_text(words, rank_text)
+            ratio = score / len(words)
+            if score >= needed and ratio >= limits.min_relevance:
+                cands.append(
+                    (kind, ratio, order.get(category, 1), -float(updated),
+                     text, f"{line} [ref {ref}]", ref)
+                )
+
+        caps = {
+            "memory": limits.max_memories,
+            "experience": limits.max_experiences,
+            "skill": limits.max_skills,
+            "passage": limits.max_passages,
+        }
+
+        if words and limits.max_items > 0:
+            if caps["memory"] > 0:
+                for m in self.search(topic, limit=60):
+                    consider(
+                        "memory", f"memory:{m['id']}", m["content"],
+                        m["content"], "useful",
+                        m["updated"],
+                        f"- {m['content']}  (source: saved memory "
+                        f"#{m['id']}, {m['category']}, {_day(m['updated'])})",
+                    )
+            if caps["experience"] > 0:
+                for e in self.search_experiences(owner_id, topic, limit=20):
+                    line = (f"- [{e['category']}] {e['title']}: "
+                            f"{e['content'][:500]}")
+                    if e["outcome"]:
+                        line += f" (outcome: {e['outcome'][:200]})"
+                    line += (f"  (source: experience #{e['id']}, "
+                             f"{_day(e['updated'])})")
+                    consider(
+                        "experience", f"experience:{e['id']}",
+                        f"{e['title']} {e['content']}",
+                        f"{e['title']} {e['content']} {e['outcome']}",
+                        e["category"], e["updated"], line,
+                    )
+            if caps["skill"] > 0:
+                for k in self.search_skills(owner_id, topic, limit=20):
+                    text = f"{k['name']} {k['description']} {k['content']}"
+                    consider(
+                        "skill", f"skill:{k['id']}", text, text, "useful",
+                        k["updated"],
+                        f"- {k['name']}: {k['description']} "
+                        f"{k['content'][:600]}  (source: skill #{k['id']})",
+                    )
+            if caps["passage"] > 0:
+                for h in self.search_conversation_context(
+                    owner_id, topic, exclude_conversation_id, limit=20
+                ):
+                    consider(
+                        "passage", f"message:{h['message_id']}",
+                        h["content"], h["content"], "useful",
+                        h["created"],
+                        f"- {_snip(h['content'], 350)}  (source: earlier "
+                        f"conversation \"{_safe_title(h['conversation_title'], 50)}\", "
+                        f"{h['role']}, {_day(h['created'])})",
+                    )
+
+        # Best first; the same text kept only once, at its best rank.
+        # Recorded usefulness only reorders items that already passed the
+        # relevance gate above; it never admits an irrelevant one.
+        boosts = self._recall_boosts(owner_id, limits.learning_weight)
+        cands.sort(key=lambda c: (
+            -c[1] * (1.0 + boosts.get(c[6], 0.0)), c[2], c[3]))
+        seen = _Seen()
+        count = {k: 0 for k in caps}
+        kept: list[tuple] = []
+        used = 0
+        for kind, _ratio, _cat, _upd, text, line, ref in cands:
+            if len(kept) >= limits.max_items:
+                break
+            if count[kind] >= caps[kind]:
+                continue
+            if used + len(line) > budget and kept:
+                continue
+            if not seen.add(text):
+                continue
+            kept.append((kind, line))
+            if refs_out is not None:
+                refs_out.append(ref)
+            count[kind] += 1
+            used += len(line) + 1
+
+        def lines_of(kind):
+            return [line for k, line in kept if k == kind]
+
+        sections: list[str] = []
+        if lines_of("memory"):
             sections.append(
                 "## Saved memories (facts about the user)\n"
-                + "\n".join(f"- {m['content']}" for m in facts)
+                + "\n".join(lines_of("memory"))
             )
 
         recent = self.recent_conversations(
@@ -969,56 +1905,20 @@ class MemoryStore:
                 + "\n".join(lines)
             )
 
-        order = {"verified": 0, "useful": 1, "proposed": 2, "failed": 3}
-        exps = self.search_experiences(owner_id, query, limit=6)
-        exps.sort(key=lambda e: order.get(e["category"], 9))
-        if exps:
-            lines = []
-            for e in exps:
-                line = f"- [{e['category']}] {e['title']}: {e['content'][:500]}"
-                if e["outcome"]:
-                    line += f" (outcome: {e['outcome'][:200]})"
-                lines.append(line)
+        if lines_of("experience"):
             sections.append(
                 "## Past experiences ('proposed' = NOT verified, "
-                "'failed' = did not work)\n" + "\n".join(lines)
+                "'failed' = did not work)\n" + "\n".join(lines_of("experience"))
             )
-
-        skills = self.search_skills(owner_id, query, limit=3)
-        if skills:
-            sections.append(
-                "## Skills\n"
-                + "\n".join(
-                    f"- {k['name']}: {k['description']} {k['content'][:600]}"
-                    for k in skills
-                )
-            )
-
-        hits = self.search_conversation_context(
-            owner_id, query, exclude_conversation_id, limit=6
-        )
-        if hits:
+        if lines_of("skill"):
+            sections.append("## Skills\n" + "\n".join(lines_of("skill")))
+        if lines_of("passage"):
             sections.append(
                 "## Matching passages from earlier conversations\n"
-                + "\n".join(
-                    f"- (\"{_safe_title(h['conversation_title'], 50)}\", {h['role']}) "
-                    f"{_snip(h['content'], 350)}"
-                    for h in hits
-                )
+                + "\n".join(lines_of("passage"))
             )
 
-        if not sections:
-            return None
-        if history_question:
-            max_chars = max(max_chars, 9000)
-        # Cut whole sections, never in the middle of one.
-        out, used = [], 0
-        for sec in sections:
-            if used + len(sec) > max_chars and out:
-                continue
-            out.append(sec[:max_chars])
-            used += len(sec) + 2
-        return "\n\n".join(out)
+        return "\n\n".join(sections) if sections else None
 
     # ------------------------------------------------ added: backup/restore
 
@@ -1053,13 +1953,22 @@ class MemoryStore:
                             "ORDER BY id ASC", (conv["id"],)).fetchall()
                     ]
                     conversations.append(conv)
+            # B129A: فهرس موحد للقراءة فقط (هوية ومصدر ومكان وحالة وإصدارات
+            # وعلاقات وعلامات حذف)؛ فشله لا يُسقط النسخة بل يُعلن عدم توفره.
+            brain_index = brain_backup_index.safe_build(conn, owner_id)
         finally:
             conn.close()
+        skills = self.list_skills(owner_id, limit=200)
+        # B130 (F-4): نصوص الإصدارات بأرقامها الأصلية، ليعيدها الاستيراد.
+        bodies = self._skill_version_bodies(owner_id, [k["id"] for k in skills])
+        for k in skills:
+            k["versions"] = bodies.get(k["id"], [])
         return {
             "conversations": conversations,
             "memories": self.list(),
             "experiences": self.list_experiences(owner_id, limit=500),
-            "skills": self.list_skills(owner_id, limit=200),
+            "skills": skills,
+            "brain_index": brain_index,
             "server_time": time.time(),
         }
 
@@ -1076,9 +1985,16 @@ class MemoryStore:
         now = time.time()
         out = {"conversations": 0, "messages": 0, "memories": 0,
                "experiences": 0, "skills": 0}
+        skipped = 0  # B128A1: عناصر بهوية محذوفة نهائياً لا تُعاد
+        remapped = 0  # B130: عناصر تعذّر إبقاء معرّفها الأصلي (مستعمل لغيرها)
+        versions_restored = 0
 
         def num(value, default):
             return float(value) if isinstance(value, (int, float)) else default
+
+        # B130 (F-2): علامات الحذف المحمولة في الحمولة تُسجَّل أولاً، فيتخطى
+        # كل ما يلي المحذوف نهائياً حتى على خادم جديد لا يعرف تاريخ الحذف.
+        tomb_new, tomb_live = self._import_tombstones(owner_id, data)
 
         convs = data.get("conversations")
         convs = convs if isinstance(convs, list) else []
@@ -1125,17 +2041,31 @@ class MemoryStore:
         for item in (data.get("memories") or [])[:2000]:
             if not isinstance(item, dict):
                 continue
+            if self._import_blocked("memory", item, owner_id):
+                skipped += 1
+                continue
+            raw_id = item.get("id")
             try:
-                self.add(str(item.get("content", "")),
-                         str(item.get("category", "note")))
+                before = self._memory_id_for(str(item.get("content", "")))
+                saved = self.add(str(item.get("content", "")),
+                                 str(item.get("category", "note")),
+                                 item_id=raw_id)
                 out["memories"] += 1
             except ValueError:
                 continue
+            if before is None:  # أُنشئت الآن (لا دمج مع قائمة)
+                if isinstance(raw_id, int) and not isinstance(raw_id, bool) \
+                        and saved["id"] != raw_id:
+                    remapped += 1
+                self._import_state("memory", saved["id"], owner_id, item)
 
         known = {(e["title"], e["content"])
                  for e in self.list_experiences(owner_id, limit=500)}
         for item in (data.get("experiences") or [])[:500]:
             if not isinstance(item, dict):
+                continue
+            if self._import_blocked("experience", item, owner_id):
+                skipped += 1
                 continue
             title = str(item.get("title", "")).strip()
             content = str(item.get("content", "")).strip()
@@ -1144,25 +2074,75 @@ class MemoryStore:
             cid = item.get("conversation_id")
             if cid is not None and self.get_conversation(owner_id, str(cid)) is None:
                 cid = None
+            raw_id = item.get("id")
             try:
-                self.add_experience(
+                saved = self.add_experience(
                     owner_id, title, content,
                     category=str(item.get("category", "proposed")),
                     outcome=str(item.get("outcome", "") or ""),
-                    conversation_id=str(cid) if cid is not None else None)
+                    conversation_id=str(cid) if cid is not None else None,
+                    item_id=raw_id)
                 out["experiences"] += 1
             except ValueError:
                 continue
+            if isinstance(raw_id, int) and not isinstance(raw_id, bool) \
+                    and saved["id"] != raw_id:
+                remapped += 1
+            self._import_state("experience", saved["id"], owner_id, item)
 
         for item in (data.get("skills") or [])[:200]:
             if not isinstance(item, dict):
                 continue
+            if self._import_blocked("skill", item, owner_id):
+                skipped += 1
+                continue
             try:
-                self.add_skill(owner_id, str(item.get("name", "")),
-                               str(item.get("description", "") or ""),
-                               str(item.get("content", "") or ""))
-                out["skills"] += 1
+                if self._skill_exists(owner_id, str(item.get("name", ""))):
+                    # مهارة بالاسم نفسه عند المالك: السلوك القائم (تحديث بإصدار
+                    # جديد إن تغيّر النص)؛ لا نكرّر إصداراتها من الحمولة.
+                    self.add_skill(owner_id, str(item.get("name", "")),
+                                   str(item.get("description", "") or ""),
+                                   str(item.get("content", "") or ""))
+                    out["skills"] += 1
+                    continue
+                saved, kept_id, n_versions = self._import_new_skill(owner_id, item)
             except ValueError:
                 continue
+            out["skills"] += 1
+            versions_restored += n_versions
+            if not kept_id and isinstance(item.get("id"), int) \
+                    and not isinstance(item.get("id"), bool):
+                remapped += 1
+            self._import_state("skill", saved["id"], owner_id, item)
+        if skipped:
+            out["skipped_deleted"] = skipped
+        # B130: عدّادات إضافية تظهر فقط عند وجودها (لا تغيّر الشكل المعتاد).
+        for key, value in (("id_remapped", remapped),
+                           ("skill_versions", versions_restored),
+                           ("tombstones_imported", tomb_new),
+                           ("tombstones_skipped_live", tomb_live)):
+            if value:
+                out[key] = value
         return out
+
+    def _memory_id_for(self, content: str) -> int | None:
+        """معرّف الذكرى الموجودة بالنص نفسه (بعد التطبيع) أو None."""
+        norm = normalize((content or "").strip())
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                "SELECT id FROM memories WHERE norm = ?", (norm,)).fetchone()
+        finally:
+            conn.close()
+        return row["id"] if row else None
+
+    def _skill_exists(self, owner_id: str, name: str) -> bool:
+        norm_name = normalize(" ".join((name or "").strip().split()))
+        conn = self._conn()
+        try:
+            return conn.execute(
+                "SELECT 1 FROM skills WHERE owner_id = ? AND norm_name = ?",
+                (owner_id, norm_name)).fetchone() is not None
+        finally:
+            conn.close()
 

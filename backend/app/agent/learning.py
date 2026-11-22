@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import os
 
+from app.agent.learning_settings import LearningSettings
 from app.agent.memory import MemoryStore, looks_secret
 from app.models.model_provider import MockModelProvider
+from app.providers.call_outcome import tracked_generate
 
 LEARN_PROMPT = """You are the memory curator of a personal AI assistant.
 Read the exchange below and extract ONLY information worth keeping for
@@ -49,6 +51,24 @@ def auto_learn_enabled() -> bool:
     return os.getenv("IDRICI_AUTO_LEARN", "1").strip().lower() not in {
         "0", "false", "off", "no",
     }
+
+
+def auto_learn_active(store: MemoryStore) -> bool:
+    """هل يُسمح الآن باكتساب معلومات جديدة تلقائياً؟ (B119)
+
+    يتطلب الأمرين معاً: متغير البيئة `IDRICI_AUTO_LEARN` غير معطَّل (قفل
+    المسؤول يبقى كما كان)، وإعداد المستخدم الدائم في `learning_settings`
+    مفعّلاً. إن تعذّرت قراءة الإعداد يُمنع الاكتساب (الأحوط)، ولا يتأثر
+    الاسترجاع ولا استخدام ما هو محفوظ لأنهما لا يمرّان من هنا.
+    """
+    if not auto_learn_enabled():
+        return False
+    try:
+        return LearningSettings(store).get_auto_learn()
+    except Exception as exc:  # noqa: BLE001
+        print(f"AUTO-LEARN setting unreadable: {type(exc).__name__}",
+              flush=True)
+        return False
 
 
 def parse_learning(text: str) -> dict:
@@ -111,12 +131,12 @@ async def learn_from_turn(
 ) -> dict:
     """Run after the reply was sent. Failures are swallowed on purpose:
     learning must never break a conversation."""
-    if not auto_learn_enabled() or isinstance(provider, MockModelProvider):
+    if not auto_learn_active(store) or isinstance(provider, MockModelProvider):
         return {"memories": 0, "experiences": 0}
     if len((user_message or "").strip()) < MIN_USER_CHARS:
         return {"memories": 0, "experiences": 0}
     try:
-        out = await provider.generate(messages=[{
+        out = await tracked_generate(provider, [{  # B108: تتبّع فشل الطلب
             "role": "user",
             "content": LEARN_PROMPT % (user_message[:3000], reply[:3000]),
         }])
