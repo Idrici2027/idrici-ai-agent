@@ -1,18 +1,20 @@
 from fastapi.testclient import TestClient
 
 import main
-from test_api import RecordingProvider
+from test_api import RecordingProvider, use_recording_provider
 
 client = TestClient(main.app)
 
 
 def test_remember_then_recall_in_next_chat(monkeypatch):
-    monkeypatch.setattr(main, "GroqModelProvider", RecordingProvider)
+    use_recording_provider(monkeypatch)
     r = client.post("/chat", json={"message": "تذكر أن اسمي إدريس"})
     assert r.json()["provider"] == "memory"
     client.post("/chat", json={"message": "ما اسمي؟"})
-    system = [m for m in RecordingProvider.last_messages
-              if m["role"] == "system"]
+    system = [
+        m for m in RecordingProvider.last_messages
+        if m["role"] == "system"
+    ]
     assert system and "اسمي إدريس" in system[0]["content"]
 
 
@@ -29,10 +31,13 @@ def test_secret_not_stored_via_chat():
 
 def test_memory_crud():
     item = client.post("/memories", json={"content": "fact"}).json()
-    assert client.put(f"/memories/{item['id']}",
-                      json={"content": "new"}).json()["content"] == "new"
+    assert client.put(
+        f"/memories/{item['id']}",
+        json={"content": "new"}
+    ).json()["content"] == "new"
     assert client.delete(f"/memories/{item['id']}").status_code == 200
-    # B128A: تكرار الحذف النهائي آمن (نجاح بلا أثر)، ومعرّف لم يوجد قط 404.
+
+    # B128A: تكرار الحذف النهائي آمن، والمعرّف غير الموجود يعيد 404.
     again = client.delete(f"/memories/{item['id']}")
     assert again.status_code == 200 and again.json()["already_deleted"] is True
     assert client.delete("/memories/987654").status_code == 404
@@ -42,8 +47,10 @@ def test_api_key_enforced(monkeypatch):
     monkeypatch.setenv("IDRICI_API_KEY", "s3cret")
     assert client.post("/chat", json={"message": "hi"}).status_code == 401
     assert client.get("/memories").status_code == 401
-    assert client.get("/memories",
-                      headers={"X-API-Key": "s3cret"}).status_code == 200
+    assert client.get(
+        "/memories",
+        headers={"X-API-Key": "s3cret"}
+    ).status_code == 200
     assert client.get("/").status_code == 200
 
 
@@ -54,11 +61,17 @@ def test_provider_selection(monkeypatch):
 
 
 def test_voice_mode_adds_note_but_text_does_not(monkeypatch):
-    monkeypatch.setattr(main, "GroqModelProvider", RecordingProvider)
+    use_recording_provider(monkeypatch)
     client.post("/chat", json={"message": "hi"})
-    assert all(m["role"] != "system" for m in RecordingProvider.last_messages)
+    assert all(
+        m["role"] != "system"
+        for m in RecordingProvider.last_messages
+    )
     client.post("/chat", json={"message": "hi", "input_mode": "voice"})
-    assert any(m["role"] == "system" for m in RecordingProvider.last_messages)
+    assert any(
+        m["role"] == "system"
+        for m in RecordingProvider.last_messages
+    )
 
 
 def test_agent_endpoints_require_key_and_report_status(monkeypatch):
