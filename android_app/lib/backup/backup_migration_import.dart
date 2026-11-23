@@ -482,7 +482,7 @@ class MigrationPackageImporter {
         await raf.writeFrom(chunk);
         conv.add(chunk);
         crc = crc32Update(crc, chunk);
-        seen += chunk.length;
+        seen = (seen + chunk.length).toInt();
       }
       await raf.flush();
     } finally {
