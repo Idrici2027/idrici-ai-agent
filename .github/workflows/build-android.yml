@@ -2,6 +2,7 @@ name: Build Idrici AI Android APK
 
 on:
   workflow_dispatch:
+  workflow_call:   # B129D: lets flutter-validation.yml reuse this exact build
   push:
     paths:
       - 'android_app/**'
@@ -198,6 +199,9 @@ jobs:
           print("Android permissions configured")
           PY
 
+      - name: Install native SAF foundation (Part 3B1)
+        run: python3 tools/patch_android_saf.py build_app
+
       - name: Get Flutter dependencies
         working-directory: build_app
         run: flutter pub get
@@ -210,6 +214,10 @@ jobs:
       - name: Build release APK
         working-directory: build_app
         run: flutter build apk --release --dart-define=IDRICI_API_KEY=${{ secrets.IDRICI_API_KEY }}
+
+      - name: Verify APK contents (B131, static; never blocks the upload)
+        continue-on-error: true
+        run: python3 tools/verify_apk.py build_app/build/app/outputs/flutter-apk/app-release.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
