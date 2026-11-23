@@ -6,6 +6,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'brain_database.dart';
 import 'brain_disable.dart';
 import 'brain_migration.dart';
+/// تحويل الطابع الزمني المخزن في قاعدة البيانات إلى UTC.
+DateTime parseBrainTimestamp(String value) {
+  return DateTime.parse(value).toUtc();
+}
 
 /// Local text search over memories, knowledge, experiences and skills
 /// (Part: search foundation).
