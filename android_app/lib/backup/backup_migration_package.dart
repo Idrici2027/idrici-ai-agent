@@ -174,7 +174,7 @@ class MigrationPackagePreparer {
       final dbCopy = File('${scratch.path}${sep}brain.sqlite');
       final sink = dbCopy.openWrite();
       try {
-        await sink.addStream(reader.open(dbInfo));
+        await sink.addStream(reader.readEntry(dbInfo));
       } finally {
         await sink.close();
       }
