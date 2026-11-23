@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 import main
-from test_api import RecordingProvider
+from test_api import RecordingProvider, use_recording_provider
 
 client = TestClient(main.app)
 
@@ -21,7 +21,7 @@ def test_backup_then_restore_after_losing_the_conversation(monkeypatch):
     assert len(backup["conversations"]) == 1
     assert len(backup["conversations"][0]["messages"]) == 2
 
-    # simulate the server losing its data
+    # محاكاة فقدان الخادم لبياناته
     assert client.delete(f"/conversations/{conv['id']}").status_code == 200
     assert client.get("/conversations").json()["conversations"] == []
     assert _chat(conv["id"], "x").status_code == 404
@@ -34,7 +34,8 @@ def test_backup_then_restore_after_losing_the_conversation(monkeypatch):
 
 
 def test_new_chat_is_given_earlier_conversations(monkeypatch):
-    monkeypatch.setattr(main, "GroqModelProvider", RecordingProvider)
+    use_recording_provider(monkeypatch)
+
     old = client.post("/conversations", json={}).json()
     _chat(old["id"], "أريد تعلم الطبخ الإيطالي")
 
@@ -42,7 +43,8 @@ def test_new_chat_is_given_earlier_conversations(monkeypatch):
     _chat(new["id"], "ماذا تحدثنا في المحادثات السابقة؟")
 
     system = " ".join(
-        m["content"] for m in RecordingProvider.last_messages
+        m["content"]
+        for m in RecordingProvider.last_messages
         if m["role"] == "system"
     )
     assert "الطبخ الإيطالي" in system
