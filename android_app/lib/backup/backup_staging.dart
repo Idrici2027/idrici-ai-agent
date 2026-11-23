@@ -528,7 +528,7 @@ class BackupStagingEngine {
         }
         await raf.writeFrom(chunk);
         conv.add(chunk);
-        seen += chunk.length;
+        seen = (seen + chunk.length).toInt();
       }
       await raf.flush();
     } finally {
