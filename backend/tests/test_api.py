@@ -12,7 +12,7 @@ client = TestClient(main.app)
 
 
 class RecordingProvider(MockModelProvider):
-    """Mock provider that remembers the messages it received."""
+    """مزود وهمي يسجل الرسائل التي يستقبلها."""
 
     last_messages: list[dict] = []
 
@@ -21,9 +21,18 @@ class RecordingProvider(MockModelProvider):
         return await super().generate(messages, tools)
 
 
+def use_recording_provider(monkeypatch):
+    """استخدام المزود الوهمي داخل الاختبارات فقط."""
+    monkeypatch.setattr(
+        main,
+        "get_provider",
+        lambda requirements=None, *, name=None: RecordingProvider(),
+    )
+
+
 @pytest.fixture
 def isolated_store(tmp_path, monkeypatch):
-    """Give every test its own temporary SQLite database."""
+    """توفير قاعدة SQLite مؤقتة ومستقلة لكل اختبار."""
     store = MemoryStore(tmp_path / "test_idrici.db")
     monkeypatch.setattr(main, "get_store", lambda: store)
     return store
@@ -43,7 +52,7 @@ def test_chat_rejects_empty_message():
 
 
 def test_chat_passes_history_to_provider(monkeypatch):
-    monkeypatch.setattr(main, "GroqModelProvider", RecordingProvider)
+    use_recording_provider(monkeypatch)
 
     response = client.post(
         "/chat",
@@ -69,7 +78,7 @@ def test_chat_passes_history_to_provider(monkeypatch):
 
 
 def test_chat_works_without_history(monkeypatch):
-    monkeypatch.setattr(main, "GroqModelProvider", RecordingProvider)
+    use_recording_provider(monkeypatch)
 
     response = client.post(
         "/chat",
@@ -82,14 +91,14 @@ def test_chat_works_without_history(monkeypatch):
     ]
 
 
-# A tiny but valid-looking JPEG.
+# صورة JPEG صغيرة وصالحة شكلياً للاختبار.
 FAKE_JPEG_B64 = base64.b64encode(
     b"\xff\xd8\xff\xe0" + b"0" * 16
 ).decode()
 
 
 def test_chat_passes_camera_frame_to_provider(monkeypatch):
-    monkeypatch.setattr(main, "GroqModelProvider", RecordingProvider)
+    use_recording_provider(monkeypatch)
 
     response = client.post(
         "/chat",
@@ -121,7 +130,7 @@ def test_chat_passes_camera_frame_to_provider(monkeypatch):
 
 
 def test_chat_accepts_data_url_prefix(monkeypatch):
-    monkeypatch.setattr(main, "GroqModelProvider", RecordingProvider)
+    use_recording_provider(monkeypatch)
 
     response = client.post(
         "/chat",
@@ -178,7 +187,7 @@ def test_chat_rejects_oversized_image():
 
 
 # ---------------------------------------------------------
-# Conversation tests
+# اختبارات المحادثات
 # ---------------------------------------------------------
 
 def test_create_conversation(isolated_store):
@@ -292,11 +301,7 @@ def test_chat_saves_conversation_messages(
     isolated_store,
     monkeypatch,
 ):
-    monkeypatch.setattr(
-        main,
-        "GroqModelProvider",
-        RecordingProvider,
-    )
+    use_recording_provider(monkeypatch)
 
     created = client.post(
         "/conversations",
@@ -337,11 +342,7 @@ def test_chat_uses_saved_conversation_history(
     isolated_store,
     monkeypatch,
 ):
-    monkeypatch.setattr(
-        main,
-        "GroqModelProvider",
-        RecordingProvider,
-    )
+    use_recording_provider(monkeypatch)
 
     created = client.post(
         "/conversations",
