@@ -2,6 +2,7 @@
 
 Independent AI agent for software engineering, with a voice-enabled
 holographic avatar.
+
 Copyright & Ownership
 
 Copyright (c) 2026 Idrici2027.
