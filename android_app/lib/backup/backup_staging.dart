@@ -522,7 +522,7 @@ class BackupStagingEngine {
     final sink = _DigestSink();
     final conv = sha256.startChunkedConversion(sink);
     try {
-      await for (final chunk in reader.open(entry)) {
+      await for (final chunk in reader.readEntry(entry)) {
         if (token.isCancelled) {
           throw _Fail(BackupStagingCode.interrupted, 'Staging was cancelled');
         }
