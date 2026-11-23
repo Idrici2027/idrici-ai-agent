@@ -2,6 +2,19 @@
 
 Independent AI agent for software engineering, with a voice-enabled
 holographic avatar.
+Copyright & Ownership
+
+Copyright (c) 2026 Idrici2027.
+All Rights Reserved.
+
+Idrici AI is proprietary software.
+
+Viewing this repository does not grant a general license to reuse, modify, distribute, sell, or incorporate its code into other projects.
+
+All rights are reserved except for permissions provided under GitHub's Terms of Service.
+
+See the LICENSE and COPYRIGHT files.
+Written permission is required for additional use.
 
 ## Vision
 A modular, extensible AI agent with an independent core.
