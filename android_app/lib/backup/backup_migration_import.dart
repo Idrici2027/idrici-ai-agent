@@ -144,7 +144,7 @@ class MigrationImportResult {
   const MigrationImportResult.failed({
     required MigrationImportCode this.code,
     required String this.message,
-    required MigrationImportStage this.failedStage,
+    required this.failedStage,
   })  : status = MigrationImportStatus.failed,
         imported = null;
 
@@ -474,7 +474,8 @@ class MigrationPackageImporter {
     final sink = AccumulatorSink();
     final conv = sha256.startChunkedConversion(sink);
     try {
-      await for (final chunk in reader.open(info)) {
+      // التغيير: قراءة مدخل ZIP عبر readEntry بدلاً من open.
+      await for (final chunk in reader.readEntry(info)) {
         if (token.isCancelled) {
           throw _Fail(MigrationImportCode.interrupted, 'Import was cancelled');
         }
