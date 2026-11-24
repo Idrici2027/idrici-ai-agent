@@ -1,0 +1,34 @@
+PASS [MODEL] Dart enums: confidence is exactly high/medium/low ['high', 'medium', 'low']
+PASS [MODEL] Dart enums: insufficiency reasons are the four declared ones ['notFinished', 'noExplicitEvidence', 'conflictingEvidence', 'inconsistentRecord']
+PASS [MODEL] Dart source: causeEstablished is a constant false getter and the cause note is declared 
+PASS [MODEL] Dart source: the analyzer has no write/delete API (only reads entry files) 
+PASS [MODEL] Dart source: imports only dart:convert, dart:io, crypto, path_provider and the three nasiyah files 
+PASS [MODEL] log read and re-verified without problems 13 entries
+PASS [MODEL] categories: success/testFailure/env/insufficient/insufficient/success/env 
+PASS [MODEL] confidence: high/high/medium/low/low/medium(model only)/low(one text source) 
+PASS [MODEL] insufficiency declared: notFinished and noExplicitEvidence; none for sufficient findings 
+PASS [MODEL] supporting entries are exactly the started/finished seqs of that attempt 
+PASS [MODEL] causeEstablished is false for every finding 
+PASS [MODEL] fingerprint equals the last entry hash 
+PASS [MODEL] every linked entry matches its real file (seq, hash, type, attempt) 
+PASS [MODEL] analysis leaves every log byte unchanged and adds no file 
+PASS [MODEL] text-only categories never reach high; every insufficient finding is low 
+PASS [MODEL] note caps high at medium; note and link are related, never supporting 
+PASS [MODEL] scenario: success by real test is high 
+PASS [MODEL] scenario: success by model-only test is medium 
+PASS [MODEL] scenario: text with one source is low 
+PASS [MODEL] scenario: text with notRun detail only is medium 
+PASS [MODEL] scenario: three agreeing text sources are still not high 
+PASS [MODEL] scenario: insufficient is low and declared 
+PASS [MODEL] scenario: note caps a high success at medium 
+PASS [MODEL] scenario: only the attempt's own started/finished entries support it 
+PASS [MODEL] scenario: notes are not supporting entries 
+PASS [MODEL] scenario: conflict is declared with candidates 
+PASS [MODEL] scenario: association is never a cause 
+PASS [MODEL] tampered entry refused, nothing changed Entry 000002.json: fingerprint mismatch (the entry was changed)
+PASS [MODEL] missing middle entry refused Entry sequence is broken: expected 000003.json but found 000004.json.
+PASS [MODEL] stray file refused Unexpected item in the log: notes.txt
+PASS [MODEL] leftover .tmp ignored 
+PASS [MODEL] missing log folder -> empty with genesis fingerprint 
+PASS [MODEL] mutation: every deliberately broken analyzer is rejected by the scenarios 9/9; missed=[]
+33/33 passed

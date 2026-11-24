@@ -1,0 +1,30 @@
+== C16 final-review tests (2026-11-24T10:25:23Z)
+-- 1 selftest (real C15.zip + mutated/broken archives)
+PASS selftest: real C15.zip -> NEEDS_FIX (only the unrun Dart tests block; no hard failure)
+PASS selftest: output is deterministic (two runs identical, fast mode)
+PASS selftest: pristine rebuild of the same files (re-zipped) -> NEEDS_FIX
+PASS selftest: stable file modified -> REJECTED
+PASS selftest: workspace file tampered -> REJECTED
+PASS selftest: a real secret added -> REJECTED
+PASS selftest: .env file added -> REJECTED
+PASS selftest: stray temp file added -> REJECTED
+PASS selftest: required file missing (patch) -> REJECTED
+PASS selftest: C13 result altered to a failure -> REJECTED
+PASS selftest: C13 edited to claim Dart PASS (records now disagree with C14 report/re-run) -> REJECTED
+PASS selftest: truncated archive -> REJECTED
+PASS selftest: bit-flipped archive -> REJECTED
+selftest exit=0
+
+-- 2 full review of the real C15.zip (incl. C13 re-execution); compare with the copy stored in the workspace
+decision: NEEDS_FIX (26 pass, 2 warn, 0 fail)
+exit=1 (1 = NEEDS_FIX)
+PASS identical (deterministic, stored copy == fresh generation): REVIEW_C16.md
+PASS identical (deterministic, stored copy == fresh generation): REVIEW_C16.json
+-- 3 stable tree and workspace state before packaging
+PASS stable == original C11.zip ( 443 files )
+PASS workspace files == workspace.json current ( 451 files )
+PASS stable == baseline
+changed vs baseline: ['android_app/lib/nasiyah/CYCLE_REPORT_C14.json', 'android_app/lib/nasiyah/CYCLE_REPORT_C14.md', 'android_app/lib/nasiyah/PACKAGE_C15.json', 'android_app/lib/nasiyah/PACKAGE_C15.md', 'android_app/lib/nasiyah/REVIEW_C16.json', 'android_app/lib/nasiyah/REVIEW_C16.md', 'android_app/lib/nasiyah/release_zip_reader.dart', 'android_app/test/nasiyah/release_zip_reader_test.dart']
+-- 4 static dart check (not a compiler)
+checked 200 Dart files; 0 problem(s)
+NOTE: Dart tests NOT RUN (no SDK). Decision of C16 review: NEEDS_FIX.

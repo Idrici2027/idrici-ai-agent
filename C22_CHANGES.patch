@@ -1,0 +1,428 @@
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/home_screen.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/home_screen.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/home_screen.dart	2026-11-24 12:33:52.977211279 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/home_screen.dart	2026-11-24 12:33:52.996606144 +0000
+@@ -29,7 +29,6 @@
+ import 'brain/learning_log_reader.dart';
+ import 'brain/memory_reader.dart';
+ import 'brain/panel_experience.dart';
+-import 'brain/method_library.dart';
+ import 'brain/panel_memory.dart';
+ import 'brain/panel_skill.dart';
+ import 'brain/server_skill_detail.dart';
+@@ -38,6 +37,7 @@
+ import 'local_backup.dart';
+ import 'local_conversation_ids.dart';
+ import 'method_library_screen.dart';
++import 'methods/methods.dart';
+ import 'nasiyah/nasiyah_menu.dart';
+ import 'storage_settings_sheet.dart';
+ import 'sync_consent.dart';
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/method_library_screen.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/method_library_screen.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/method_library_screen.dart	2026-11-24 12:33:52.977265898 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/method_library_screen.dart	2026-11-24 12:33:52.996672410 +0000
+@@ -3,7 +3,7 @@
+ 
+ import 'package:flutter/material.dart';
+ 
+-import 'brain/method_library.dart';
++import 'methods/methods.dart';
+ 
+ /// شاشات «مكتبة الأساليب» (C3). كلها شاشات كاملة مستقلة **بلا أفاتار**، عربية
+ /// من اليمين لليسار، وتعمل فوق [MethodLibrary] الذي يعيد استخدام مستودعات
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_directory.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_directory.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_directory.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_directory.dart	2026-11-24 12:33:52.998887016 +0000
+@@ -0,0 +1,84 @@
++import '../brain/method_library.dart';
++import '../nasiyah/nasiyah_capability_gap_detector.dart';
++import '../nasiyah/nasiyah_method_suggester.dart';
++import 'method_entry.dart';
++
++/// C22 — نقطة الوصول الموحَّدة إلى الأساليب الموجودة في المشروع.
++///
++/// **ليست مكتبة جديدة**: لا تخزّن ولا تكتب ولا تنفّذ ولا تضيف أسلوباً أو
++/// خوارزمية. كل دالة تقرأ من الأصل مباشرة وتغلّفه بـ[MethodEntry]:
++///  * أساليب المستخدم ← [MethodLibrary.load] (السجل `idrici_methods.json`)؛
++///  * الأساليب المنفَّذة ← [builtInRegisteredMethods] (C21)؛
++///  * الاقتراحات الاستشارية ← [methodSuggestionCatalog] (C21).
++///
++/// الإضافة والبحث والشرح والامتحان والحذف تبقى كلها على [MethodLibrary]
++/// ([library]) كما هي؛ هذا الصنف لا يكرّرها.
++class MethodDirectory {
++  const MethodDirectory({
++    this.library,
++    this.builtInMethods = builtInRegisteredMethods,
++    this.catalog = methodSuggestionCatalog,
++    this.suggester = const NasiyahMethodSuggester(),
++  });
++
++  /// مكتبة المستخدم الحقيقية (اختيارية: بدونها لا أساليب مستخدم).
++  final MethodLibrary? library;
++
++  /// تُستبدل في الاختبارات فقط؛ الافتراضي هو السجل الأصلي نفسه.
++  final List<RegisteredMethod> builtInMethods;
++  final Map<String, List<MethodSuggestion>> catalog;
++  final NasiyahMethodSuggester suggester;
++
++  /// الأساليب المنفَّذة فعلاً في الكود.
++  List<MethodEntry> builtIn() => [
++        for (final method in builtInMethods) MethodEntry.fromRegistered(method),
++      ];
++
++  /// اقتراحات الكتالوج (استشارية، لم تُنفَّذ).
++  List<MethodEntry> suggested() => [
++        for (final list in catalog.values)
++          for (final item in list) MethodEntry.fromSuggestion(item),
++      ];
++
++  /// أساليب المستخدم من [MethodLibrary.load]. قد يرمي [MethodLibraryException]
++  /// كما يفعل الأصل إن كان الملف تالفاً.
++  Future<List<MethodEntry>> userMethods({bool force = false}) async {
++    final lib = library;
++    if (lib == null) return const <MethodEntry>[];
++    final records = await lib.load(force: force);
++    return [for (final record in records) MethodEntry.fromRecord(record)];
++  }
++
++  /// الأساليب الموجودة فعلاً: أساليب المستخدم ثم المنفَّذة. لا تشمل الاقتراحات.
++  Future<List<MethodEntry>> existing({bool force = false}) async => [
++        ...await userMethods(force: force),
++        ...builtIn(),
++      ];
++
++  /// يجد مدخلاً بمعرّفه بين الموجودة والاقتراحات، أو `null`.
++  Future<MethodEntry?> findById(String id) async {
++    for (final entry in [...await existing(), ...suggested()]) {
++      if (entry.id == id) return entry;
++    }
++    return null;
++  }
++
++  /// أسماء مكتبة المستخدم كما يطلبها [NasiyahMethodSuggester.suggest]
++  /// (`libraryMethodNames`).
++  Future<List<String>> libraryNames({bool force = false}) async {
++    final lib = library;
++    if (lib == null) return const <String>[];
++    final records = await lib.load(force: force);
++    return [for (final record in records) record.name];
++  }
++
++  /// يستدعي مقترِح C21 بالأسماء والسجلات والكتالوج الأصلية نفسها، فلا يحتاج
++  /// المُنادي إلى تمرير الأسماء بيده. استشاري فقط.
++  Future<MethodSuggestionReport> suggest(CapabilityGapReport gapReport) async =>
++      suggester.suggest(
++        gapReport: gapReport,
++        libraryMethodNames: await libraryNames(),
++        builtInMethods: builtInMethods,
++        catalog: catalog,
++      );
++}
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_entry.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_entry.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_entry.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_entry.dart	2026-11-24 12:33:52.998879329 +0000
+@@ -0,0 +1,92 @@
++import '../brain/method_library.dart';
++import '../nasiyah/nasiyah_method_suggester.dart';
++
++/// C22 — مدخل موحَّد يصف أسلوباً موجوداً في المشروع **ويشير إلى أصله**.
++///
++/// المدخل ليس نسخة: [source] هو الكائن الأصلي نفسه (`MethodRecord` أو
++/// `RegisteredMethod` أو `MethodSuggestion`) دون تحويل أو إعادة تعريف، و[origin]
++/// يذكر أين يعيش الأصل. لا يُخزَّن شيء ولا يُضاف أسلوب هنا.
++
++/// مصدر الأسلوب الأصلي.
++enum MethodKind {
++  /// أسلوب أضافه المستخدم إلى مكتبة الأساليب (C3) على الجهاز.
++  userLibrary,
++
++  /// أسلوب منفَّذ فعلاً في الكود (سجل C21: [builtInRegisteredMethods]).
++  builtIn,
++
++  /// اقتراح استشاري من كتالوج C21 ([methodSuggestionCatalog])؛ لم يُنفَّذ.
++  suggested,
++}
++
++/// موضع أساليب المستخدم في المشروع (مصدرها `MethodLibrary`).
++const String userMethodsOrigin =
++    'android_app/lib/brain/method_library.dart (MethodLibrary, idrici_methods.json)';
++
++/// موضع كتالوج الاقتراحات في المشروع.
++const String suggestedMethodsOrigin =
++    'android_app/lib/nasiyah/nasiyah_method_suggester.dart (methodSuggestionCatalog)';
++
++class MethodEntry {
++  const MethodEntry._({
++    required this.id,
++    required this.name,
++    required this.kind,
++    required this.origin,
++    required this.source,
++  });
++
++  /// أسلوب من مكتبة المستخدم: المعرّف والاسم من [MethodRecord] نفسه.
++  factory MethodEntry.fromRecord(MethodRecord record) => MethodEntry._(
++        id: record.id,
++        name: record.name,
++        kind: MethodKind.userLibrary,
++        origin: userMethodsOrigin,
++        source: record,
++      );
++
++  /// أسلوب منفَّذ: [origin] هو حقل `where` الأصلي حرفياً. المعرّف مشتق من
++  /// الاسم بدالة التوحيد الموجودة ([normalizeMethodName]) ولا يُخزَّن.
++  factory MethodEntry.fromRegistered(RegisteredMethod method) => MethodEntry._(
++        id: 'builtin:${normalizeMethodName(method.name)}',
++        name: method.name,
++        kind: MethodKind.builtIn,
++        origin: method.where,
++        source: method,
++      );
++
++  /// اقتراح من الكتالوج: المعرّف والاسم من [MethodSuggestion] نفسه.
++  factory MethodEntry.fromSuggestion(MethodSuggestion suggestion) =>
++      MethodEntry._(
++        id: suggestion.id,
++        name: suggestion.methodName,
++        kind: MethodKind.suggested,
++        origin: suggestedMethodsOrigin,
++        source: suggestion,
++      );
++
++  final String id;
++  final String name;
++  final MethodKind kind;
++
++  /// أين يوجد الأصل في المشروع.
++  final String origin;
++
++  /// الكائن الأصلي بلا نسخ.
++  final Object source;
++
++  MethodRecord? get userRecord {
++    final s = source;
++    return s is MethodRecord ? s : null;
++  }
++
++  RegisteredMethod? get registered {
++    final s = source;
++    return s is RegisteredMethod ? s : null;
++  }
++
++  MethodSuggestion? get suggestion {
++    final s = source;
++    return s is MethodSuggestion ? s : null;
++  }
++}
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart	2026-11-24 12:33:52.998893508 +0000
+@@ -0,0 +1,17 @@
++/// C22 — المدخل الوحيد للأساليب في التطبيق.
++///
++/// يعيد تصدير الأصول الموجودة كما هي (لا نسخ ولا نقل ولا إعادة تسمية):
++///  * `brain/method_library.dart` — مكتبة الأساليب (C3): السجل والبحث والشرح
++///    والامتحان والحذف؛
++///  * `nasiyah/nasiyah_method_suggester.dart` — الأساليب المنفَّذة وكتالوج
++///    الاقتراحات (C21)؛
++///  * `method_directory.dart` / `method_entry.dart` — طبقة القراءة الموحَّدة
++///    فوق الأصلين (C22).
++///
++/// أي كود جديد يحتاج أسلوباً يستورد هذا الملف لا الأصول مباشرة.
++library;
++
++export '../brain/method_library.dart';
++export '../nasiyah/nasiyah_method_suggester.dart';
++export 'method_directory.dart';
++export 'method_entry.dart';
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_directory_test.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_directory_test.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_directory_test.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_directory_test.dart	2026-11-24 12:33:52.995800188 +0000
+@@ -0,0 +1,156 @@
++import 'dart:io';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:idrici_ai/brain/brain_storage.dart';
++import 'package:idrici_ai/brain/brain_storage_location.dart';
++import 'package:idrici_ai/methods/methods.dart';
++import 'package:idrici_ai/nasiyah/nasiyah_capability_gap_detector.dart';
++
++// اختبارات طبقة الوصول الموحَّدة للأساليب (C22).
++// الحالة: كُتبت ولم تُشغَّل (لا Dart ولا Flutter SDK في بيئة الإعداد).
++// للتشغيل: cd android_app && flutter test test/methods/method_directory_test.dart
++
++/// خادم لا يُستدعى في هذه الاختبارات: الإضافة وقراءة السجل محليتان.
++class _NoRemote implements MethodRemote {
++  @override
++  Future<Map<String, dynamic>> research(String name) =>
++      throw UnsupportedError('not used');
++
++  @override
++  Future<Map<String, dynamic>> explain({
++    required String name,
++    required String lang,
++    required Map<String, dynamic> pack,
++    String? focus,
++  }) =>
++      throw UnsupportedError('not used');
++
++  @override
++  Future<Map<String, dynamic>> exam({
++    required String name,
++    required String lang,
++    required int level,
++    required Map<String, dynamic> pack,
++    required List<String> avoid,
++  }) =>
++      throw UnsupportedError('not used');
++
++  @override
++  Future<Map<String, dynamic>> grade({
++    required Map<String, dynamic> exam,
++    required Map<String, String> answers,
++    required String lang,
++  }) =>
++      throw UnsupportedError('not used');
++}
++
++void main() {
++  late Directory tmp;
++  late BrainStorage storage;
++  late MethodLibrary library;
++
++  setUp(() async {
++    tmp = Directory.systemTemp.createTempSync('idrici_c22_');
++    storage = BrainStorage(
++      provider: InternalBrainLocationProvider(baseDirectory: () async => tmp),
++    );
++    await storage.initialize();
++    library = MethodLibrary(
++      registry: MemoryMethodRegistryStore(),
++      storage: storage,
++      remote: _NoRemote(),
++      purge: (kind, id) async {},
++    );
++  });
++
++  tearDown(() {
++    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
++  });
++
++  test('built-in entries point at the original registry objects', () {
++    const directory = MethodDirectory();
++    final entries = directory.builtIn();
++    expect(entries.length, builtInRegisteredMethods.length);
++    for (var i = 0; i < entries.length; i++) {
++      final original = builtInRegisteredMethods[i];
++      expect(entries[i].kind, MethodKind.builtIn);
++      expect(entries[i].name, original.name);
++      expect(entries[i].origin, original.where);
++      expect(identical(entries[i].source, original), isTrue);
++      expect(identical(entries[i].registered, original), isTrue);
++    }
++    expect(entries.map((e) => e.id).toSet().length, entries.length);
++  });
++
++  test('suggested entries cover the whole catalog without copying it', () {
++    const directory = MethodDirectory();
++    final entries = directory.suggested();
++    final catalogIds = [
++      for (final list in methodSuggestionCatalog.values)
++        for (final s in list) s.id,
++    ];
++    expect(entries.map((e) => e.id).toList(), catalogIds);
++    for (final entry in entries) {
++      expect(entry.kind, MethodKind.suggested);
++      expect(entry.suggestion, isNotNull);
++      expect(entry.userRecord, isNull);
++    }
++  });
++
++  test('without a library there are no user methods and nothing breaks', () async {
++    const directory = MethodDirectory();
++    expect(await directory.userMethods(), isEmpty);
++    expect(await directory.libraryNames(), isEmpty);
++    final existing = await directory.existing();
++    expect(existing.map((e) => e.id).toList(),
++        directory.builtIn().map((e) => e.id).toList());
++  });
++
++  test('user methods come from MethodLibrary and keep the same record', () async {
++    final directory = MethodDirectory(library: library);
++    final record = await library.addName('K-means');
++    final users = await directory.userMethods();
++    expect(users.length, 1);
++    expect(users.single.kind, MethodKind.userLibrary);
++    expect(users.single.id, record.id);
++    expect(users.single.name, 'K-means');
++    expect(identical(users.single.userRecord, record), isTrue);
++    expect(users.single.origin, userMethodsOrigin);
++    expect(await directory.libraryNames(), ['K-means']);
++  });
++
++  test('existing lists user methods then built-in, never suggestions', () async {
++    final directory = MethodDirectory(library: library);
++    await library.addName('K-means');
++    final existing = await directory.existing();
++    expect(existing.first.kind, MethodKind.userLibrary);
++    expect(existing.skip(1).every((e) => e.kind == MethodKind.builtIn), isTrue);
++    expect(existing.any((e) => e.kind == MethodKind.suggested), isFalse);
++  });
++
++  test('findById reaches every kind and returns null for unknown ids', () async {
++    final directory = MethodDirectory(library: library);
++    final record = await library.addName('K-means');
++    expect((await directory.findById(record.id))?.kind, MethodKind.userLibrary);
++    final builtIn = directory.builtIn().first;
++    expect((await directory.findById(builtIn.id))?.kind, MethodKind.builtIn);
++    final suggested = directory.suggested().first;
++    expect((await directory.findById(suggested.id))?.kind, MethodKind.suggested);
++    expect(await directory.findById('no-such-method'), isNull);
++  });
++
++  test('suggest passes the library names to the C21 suggester', () async {
++    final directory = MethodDirectory(library: library);
++    final first = directory.suggested().first;
++    await library.addName(first.name);
++    final report = await directory.suggest(CapabilityGapReport(const []));
++    expect(report.libraryNamesConsulted, 1);
++    expect(report.builtInConsulted, builtInRegisteredMethods.length);
++  });
++
++  test('the entry point still exposes the original library API', () {
++    expect(MethodLibrary.nameKey('K-means'), MethodLibrary.nameKey('k means'));
++    expect(methodSectionType, 'method_section');
++    expect(normalizeMethodName('  SHA  256 '), 'sha 256');
++  });
++}
+Binary files a/nasiyah_workspaces/c12-zip-reader/source/backend/app/agent/__pycache__/method_library.cpython-312.pyc and b/nasiyah_workspaces/c12-zip-reader/source/backend/app/agent/__pycache__/method_library.cpython-312.pyc differ
+Binary files a/nasiyah_workspaces/c12-zip-reader/source/backend/app/models/__pycache__/model_provider.cpython-312.pyc and b/nasiyah_workspaces/c12-zip-reader/source/backend/app/models/__pycache__/model_provider.cpython-312.pyc differ
+Binary files a/nasiyah_workspaces/c12-zip-reader/source/backend/tests/__pycache__/test_method_library.cpython-312.pyc and b/nasiyah_workspaces/c12-zip-reader/source/backend/tests/__pycache__/test_method_library.cpython-312.pyc differ
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/workspace.json b/nasiyah_workspaces/c12-zip-reader/workspace.json
+--- a/nasiyah_workspaces/c12-zip-reader/workspace.json	2026-11-24 12:33:52.981378345 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/workspace.json	2026-11-24 12:33:53.000783732 +0000
+@@ -582,11 +582,11 @@
+     "android_app/lib/brain/skill_sql.dart": "a61b5ed9ce64ea2ed5e7a0b70c20a41b6851e9f5a6bf8c9bbd24d451d03eeb29",
+     "android_app/lib/brain/skills_engine.dart": "8afd447543787dc0c56b01cc33932bd8624f45669af119ff9b75c1631493cab0",
+     "android_app/lib/chat_api.dart": "4634e2ba588597265d9d039a7a83d2d83c89d1b77106b9e688c3e3dbfed025a1",
+-    "android_app/lib/home_screen.dart": "3f85e948b0610ee480487671beafd85402bd77dd52590fe30bc27fa6e9b30e9b",
++    "android_app/lib/home_screen.dart": "d48dc8573b70a1ba0d5e005cd75cce974c4e14376ee38424a3bb5f24b848ee5c",
+     "android_app/lib/local_backup.dart": "a63cc868eac86c2d8e40f380664a7d42757c7bd078c3e0f2ea3bb7dc86db49e1",
+     "android_app/lib/local_conversation_ids.dart": "0c179d5e7abe38aa996f9e94fcd3a9c102f0fdb41c98c490bc88f9af851e08fe",
+     "android_app/lib/main.dart": "438526eea42e7a5047099dfbfe253682d54830970d7dd74f37912cace0b0b2ad",
+-    "android_app/lib/method_library_screen.dart": "150450005fd35ab22b1025e1c21f85446ae46c01ba15d0d2ebdbfe9af8a240c3",
++    "android_app/lib/method_library_screen.dart": "ebb43ef8ebe69a40ad6251ec508a65d42b5bfef80fe3dba7159c3bb8bb8c5c50",
+     "android_app/lib/nasiyah/code_release_downloader.dart": "f9abb7ba63d7d09c71613099776b7f2b6d8155a9e11cea08962c190eaad0f14b",
+     "android_app/lib/nasiyah/inventory_spec.json": "ae8d2af0d2a8dc37372bf7e2f8bba0ab54811d0f86c34121559dd086470fbdf1",
+     "android_app/lib/nasiyah/nasiyah_inventory.dart": "dbf8359528623c4e7e49b3fb9c83b7a7d251c8ad370f444df3adf4126f0bf20e",
+@@ -922,6 +922,10 @@
+     "android_app/lib/nasiyah/nasiyah_capability_gap_detector.dart": "dd0be7a92a8afd78d9ea93c859c49804bf4429cb9b77444a329d9a9d769601ed",
+     "android_app/test/nasiyah/nasiyah_capability_gap_detector_test.dart": "6d00e168e396642fcb611689cf827122e75da7637179e03b75675985cb0771dd",
+     "android_app/lib/nasiyah/nasiyah_method_suggester.dart": "dbc22a428c8160ec3619ea7400208097fc1e73a5dc8d66138afe517c14ae3a52",
+-    "android_app/test/nasiyah/nasiyah_method_suggester_test.dart": "24f8bb6dfa8bdd4225251da20dcf82d5b95726cf2a841dee9d22c61929b294cd"
++    "android_app/test/nasiyah/nasiyah_method_suggester_test.dart": "24f8bb6dfa8bdd4225251da20dcf82d5b95726cf2a841dee9d22c61929b294cd",
++    "android_app/test/methods/method_directory_test.dart": "a935b8635338e42619a52d15611262ac46a1d75a5f90fc2bb2233fe8089d5b76",
++    "android_app/lib/methods/method_directory.dart": "441ecbcf264b6d38263695e6be83f1416458870762e244d0b07fc9e27617b8b4",
++    "android_app/lib/methods/methods.dart": "9cd8d7ea631e39973e5643b2057edae60800a1cd0ffe502b92bc73cce2fd7814",
++    "android_app/lib/methods/method_entry.dart": "e9594356c68b371de3a0ae3a096d50442c41c2f9e6e50ef468292fc19ef51c67"
+   }
+ }
