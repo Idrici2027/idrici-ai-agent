@@ -1,0 +1,573 @@
+diff -ruN a/c12-zip-reader/source/android_app/lib/nasiyah/nasiyah_attempt_classifier.dart b/c12-zip-reader/source/android_app/lib/nasiyah/nasiyah_attempt_classifier.dart
+--- a/c12-zip-reader/source/android_app/lib/nasiyah/nasiyah_attempt_classifier.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/c12-zip-reader/source/android_app/lib/nasiyah/nasiyah_attempt_classifier.dart	2026-11-24 11:19:23.206891978 +0000
+@@ -0,0 +1,289 @@
++import 'nasiyah_attempt_extractor.dart';
++import 'nasiyah_attempt_log.dart';
++
++/// C18-B — تصنيف بيانات محاولات التطوير.
++///
++/// يصنّف كل محاولة (من بيانات C18-A) إلى واحد من خمسة أصناف:
++///  * [AttemptCategory.success]          نجاح.
++///  * [AttemptCategory.codeFailure]      فشل برمجي (خطأ ترجمة / صياغة / استثناء
++///                                       في الكود مذكور صراحةً في النص المسجل).
++///  * [AttemptCategory.testFailure]      فشل اختبار (اختبار سُجِّل بحالة failed).
++///  * [AttemptCategory.environmentIssue] مشكلة بيئة (غياب SDK أو أداة أو شبكة أو
++///                                       صلاحية أو مساحة، مذكور صراحةً).
++///  * [AttemptCategory.insufficientData] نقص بيانات.
++///
++/// قاعدة عدم التخمين: لا يُمنح صنف إلا بدليل مسجَّل صريح، ويُعاد الدليل نفسه مع
++/// كل تصنيف (المصدر والنص والنمط المطابق) كي يمكن مراجعته. وإذا:
++///  * لم يوجد دليل لأي صنف فشل ⇒ نقص بيانات (لا يُختار صنف افتراضياً).
++///  * وُجد دليل لأكثر من صنف فشل ⇒ نقص بيانات مع ذكر المرشَّحين في
++///    [AttemptClassification.candidates]؛ لا يُرجَّح أحدها بالتخمين.
++///  * المحاولة لم تنتهِ ⇒ نقص بيانات (لا نتيجة مسجلة)، ولا تُعدّ نجاحاً أبداً.
++///  * أوقفها سبب لا يذكر علة فشل (مثل «أوقفها المستخدم») ⇒ نقص بيانات.
++///
++/// الأدلة تؤخذ من النص المسجل فقط: سبب الفشل، سبب الإيقاف، تفصيل الاختبار
++/// الفاشل، وتفصيل الاختبار غير المُشغَّل. لا يُقرأ الهدف ولا تفاصيل الاختبارات
++/// الناجحة. التصنيف دالة نقية على بيانات C18-A: لا قراءة قرص إضافية، ولا كتابة،
++/// ولا تعديل للسجل، ولا تخزين جديد.
++
++enum AttemptCategory {
++  success,
++  codeFailure,
++  testFailure,
++  insufficientData,
++  environmentIssue,
++}
++
++/// من أين جاء الدليل.
++enum AttemptEvidenceSource {
++  result,
++  failureReason,
++  stopReason,
++  failedTest,
++  notRunTest,
++}
++
++class AttemptEvidence {
++  const AttemptEvidence({
++    required this.category,
++    required this.source,
++    required this.text,
++    this.testName,
++    this.pattern,
++  });
++
++  /// الصنف الذي يدعمه هذا الدليل.
++  final AttemptCategory category;
++  final AttemptEvidenceSource source;
++
++  /// النص المسجل الذي استُند إليه (أو وصف الحالة المسجلة للدليل من نوع
++  /// failedTest / result).
++  final String text;
++  final String? testName;
++
++  /// تسمية النمط الذي طابق النص (null عندما يكون الدليل حالة مسجلة لا نصاً).
++  final String? pattern;
++
++  Map<String, Object?> toJson() => {
++        'category': category.name,
++        'source': source.name,
++        'text': text,
++        'testName': testName,
++        'pattern': pattern,
++      };
++}
++
++class AttemptClassification {
++  const AttemptClassification({
++    required this.number,
++    required this.goal,
++    required this.category,
++    required this.evidence,
++    required this.candidates,
++    required this.reason,
++  });
++
++  final int number;
++  final String goal;
++  final AttemptCategory category;
++
++  /// كل الأدلة التي وُجدت (قد تشمل أصنافاً مختلفة عند التعارض).
++  final List<AttemptEvidence> evidence;
++
++  /// الأصناف التي لها دليل. أكثر من واحد ⇒ تعارض ⇒ [category] نقص بيانات.
++  final List<AttemptCategory> candidates;
++
++  /// سبب الحكم بجملة قصيرة.
++  final String reason;
++
++  Map<String, Object?> toJson() => {
++        'number': number,
++        'goal': goal,
++        'category': category.name,
++        'reason': reason,
++        'candidates': [for (final c in candidates) c.name],
++        'evidence': [for (final e in evidence) e.toJson()],
++      };
++}
++
++class _Pattern {
++  const _Pattern(this.category, this.label, this.source);
++  final AttemptCategory category;
++  final String label;
++  final String source;
++}
++
++class NasiyahAttemptClassifier {
++  const NasiyahAttemptClassifier._();
++
++  /// أنماط صريحة (غير حساسة لحالة الأحرف). لا يُضاف نمط عام أو ملتبس مثل
++  /// timeout وحده أو error وحده، لأنه قد يعني أكثر من صنف.
++  static final List<_Pattern> _patterns = List<_Pattern>.unmodifiable(const [
++    // ---- environment ----
++    _Pattern(AttemptCategory.environmentIssue, 'sdk-missing',
++        r'\bno (flutter |dart |android )?sdk\b|\b(flutter|dart|android) sdk (is )?(not|missing|unavailable)'),
++    _Pattern(AttemptCategory.environmentIssue, 'command-not-found',
++        r'command not found|is not recognized as an internal or external command'),
++    _Pattern(AttemptCategory.environmentIssue, 'tool-not-installed',
++        r'\bnot installed\b|\bnot available in (this|the) environment\b'),
++    _Pattern(AttemptCategory.environmentIssue, 'network',
++        r'connection (refused|reset|timed out)|network (is )?unreachable|no network|could not resolve host|name resolution'),
++    _Pattern(AttemptCategory.environmentIssue, 'permission',
++        r'permission denied|access is denied|operation not permitted'),
++    _Pattern(AttemptCategory.environmentIssue, 'resources',
++        r'no space left on device|disk full'),
++    _Pattern(AttemptCategory.environmentIssue, 'arabic-environment',
++        r'لا (يوجد|توجد|يتوفر|تتوفر) (sdk|flutter|dart|شبكة|اتصال)|غير مثبّت|غير مثبت|رُفض الإذن|تم رفض الإذن|نفدت المساحة'),
++    // ---- code ----
++    _Pattern(AttemptCategory.codeFailure, 'compile-error',
++        r'compilation (error|failed)|compile error|failed to compile|\.dart:\d+:\d+: error'),
++    _Pattern(AttemptCategory.codeFailure, 'syntax-error',
++        r'syntax error|parse error|unexpected token'),
++    _Pattern(AttemptCategory.codeFailure, 'undefined-symbol',
++        r'(undefined|undeclared) (name|method|identifier|getter|setter|class|function)|cannot find symbol|the (method|getter|setter|function) .{1,80} isn.t defined'),
++    _Pattern(AttemptCategory.codeFailure, 'runtime-exception',
++        r'nosuchmethoderror|is not a subtype of type|null check operator used on a null value|unhandled exception|\b(state|range|format|argument|type)error\b|formatexception'),
++    _Pattern(AttemptCategory.codeFailure, 'arabic-code',
++        r'خطأ في الترجمة|خطأ برمجي|خطأ في الصياغة|خطأ نحوي'),
++  ]);
++
++  /// يقرأ سجل المحاولات (قراءة فقط عبر [NasiyahAttemptExtractor]) ويصنّف كل
++  /// محاولة. السجل التالف يُرفض كاملاً بالرمز [AttemptLogCode.corrupt].
++  static Future<AttemptLogOutcome<List<AttemptClassification>>> classifyAll(
++      NasiyahAttemptLog log) async {
++    final all = await NasiyahAttemptExtractor.extractAll(log);
++    if (!all.ok) return AttemptLogOutcome.failure(all.code, all.message);
++    return AttemptLogOutcome.success(classifyExtracts(all.value!));
++  }
++
++  static Future<AttemptLogOutcome<AttemptClassification>> classifyOne(
++      NasiyahAttemptLog log, int number) async {
++    final one = await NasiyahAttemptExtractor.extractOne(log, number);
++    if (!one.ok) return AttemptLogOutcome.failure(one.code, one.message);
++    return AttemptLogOutcome.success(classify(one.value!));
++  }
++
++  static List<AttemptClassification> classifyExtracts(
++          List<AttemptExtract> extracts) =>
++      List<AttemptClassification>.unmodifiable(
++          [for (final e in extracts) classify(e)]);
++
++  /// دالة نقية: تصنّف بيانات محاولة واحدة بأدلتها فقط.
++  static AttemptClassification classify(AttemptExtract e) {
++    AttemptClassification done(
++      AttemptCategory category,
++      List<AttemptEvidence> evidence,
++      List<AttemptCategory> candidates,
++      String reason,
++    ) =>
++        AttemptClassification(
++          number: e.number,
++          goal: e.goal,
++          category: category,
++          evidence: List<AttemptEvidence>.unmodifiable(evidence),
++          candidates: List<AttemptCategory>.unmodifiable(candidates),
++          reason: reason,
++        );
++
++    // --- نجاح: يلزم اختبار واحد على الأقل وكلها passed (نفس شرط سجل C17).
++    if (e.result == AttemptState.success) {
++      final consistent = e.tests.isNotEmpty &&
++          e.tests.every((t) => t.status == AttemptTestStatus.passed) &&
++          e.errors.isEmpty;
++      if (!consistent) {
++        return done(
++            AttemptCategory.insufficientData,
++            const [],
++            const [],
++            'The record says success but its tests or errors do not support it; '
++            'not classified as success.');
++      }
++      return done(
++          AttemptCategory.success,
++          [
++            AttemptEvidence(
++                category: AttemptCategory.success,
++                source: AttemptEvidenceSource.result,
++                text: 'Recorded success; ${e.tests.length} test(s), all passed.'),
++          ],
++          const [AttemptCategory.success],
++          'Recorded success with every recorded test passed.');
++    }
++
++    // --- لا نتيجة مسجلة.
++    if (e.result == AttemptState.inProgress) {
++      return done(AttemptCategory.insufficientData, const [], const [],
++          'No result was recorded for this attempt (it did not finish).');
++    }
++
++    // --- فشل أو إيقاف: اجمع الأدلة الصريحة فقط.
++    final evidence = <AttemptEvidence>[];
++
++    for (final t in e.tests) {
++      if (t.status == AttemptTestStatus.failed) {
++        evidence.add(AttemptEvidence(
++            category: AttemptCategory.testFailure,
++            source: AttemptEvidenceSource.failedTest,
++            text: t.detail,
++            testName: t.name));
++      }
++    }
++
++    void scan(AttemptEvidenceSource source, String text, {String? testName}) {
++      for (final p in _patterns) {
++        if (RegExp(p.source, caseSensitive: false).hasMatch(text)) {
++          evidence.add(AttemptEvidence(
++              category: p.category,
++              source: source,
++              text: text,
++              testName: testName,
++              pattern: p.label));
++        }
++      }
++    }
++
++    for (final err in e.errors) {
++      switch (err.source) {
++        case AttemptErrorSource.failureReason:
++          scan(AttemptEvidenceSource.failureReason, err.text);
++          break;
++        case AttemptErrorSource.stopReason:
++          scan(AttemptEvidenceSource.stopReason, err.text);
++          break;
++        case AttemptErrorSource.failedTest:
++          scan(AttemptEvidenceSource.failedTest, err.text,
++              testName: err.testName);
++          break;
++      }
++    }
++    for (final t in e.tests) {
++      if (t.status == AttemptTestStatus.notRun) {
++        scan(AttemptEvidenceSource.notRunTest, t.detail, testName: t.name);
++      }
++    }
++
++    final candidates = <AttemptCategory>[];
++    for (final c in AttemptCategory.values) {
++      if (evidence.any((x) => x.category == c)) candidates.add(c);
++    }
++
++    if (candidates.isEmpty) {
++      return done(
++          AttemptCategory.insufficientData,
++          evidence,
++          candidates,
++          'The recorded data gives no explicit evidence of a code failure, a '
++          'test failure or an environment issue.');
++    }
++    if (candidates.length > 1) {
++      return done(
++          AttemptCategory.insufficientData,
++          evidence,
++          candidates,
++          'Conflicting evidence for more than one category '
++          '(${candidates.map((c) => c.name).join(', ')}); not guessed.');
++    }
++    final only = candidates.single;
++    return done(only, evidence, candidates,
++        'Explicit recorded evidence for ${only.name} only.');
++  }
++}
+diff -ruN a/c12-zip-reader/source/android_app/test/nasiyah/nasiyah_attempt_classifier_test.dart b/c12-zip-reader/source/android_app/test/nasiyah/nasiyah_attempt_classifier_test.dart
+--- a/c12-zip-reader/source/android_app/test/nasiyah/nasiyah_attempt_classifier_test.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/c12-zip-reader/source/android_app/test/nasiyah/nasiyah_attempt_classifier_test.dart	2026-11-24 11:19:52.192086491 +0000
+@@ -0,0 +1,262 @@
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:idrici_ai/nasiyah/nasiyah_attempt_classifier.dart';
++import 'package:idrici_ai/nasiyah/nasiyah_attempt_extractor.dart';
++import 'package:idrici_ai/nasiyah/nasiyah_attempt_log.dart';
++
++// C18-B classifier tests. STATUS: written but NOT executed (no Flutter SDK).
++// Run: cd android_app && flutter test test/nasiyah/nasiyah_attempt_classifier_test.dart
++
++AttemptExtractedTest t(String name, AttemptTestStatus status,
++        {String detail = '', AttemptTestKind kind = AttemptTestKind.dart}) =>
++    AttemptExtractedTest(name: name, kind: kind, status: status, detail: detail);
++
++AttemptExtract ex({
++  required AttemptState result,
++  List<AttemptExtractedError> errors = const [],
++  List<AttemptExtractedTest> tests = const [],
++}) =>
++    AttemptExtract(
++        number: 1, goal: 'g', result: result, errors: errors, tests: tests);
++
++AttemptExtractedError failure(String text) => AttemptExtractedError(
++    source: AttemptErrorSource.failureReason, text: text);
++AttemptExtractedError stop(String text) =>
++    AttemptExtractedError(source: AttemptErrorSource.stopReason, text: text);
++AttemptExtractedError failedTestErr(String name, String detail) =>
++    AttemptExtractedError(
++        source: AttemptErrorSource.failedTest, text: detail, testName: name);
++
++AttemptCategory cat(AttemptExtract e) =>
++    NasiyahAttemptClassifier.classify(e).category;
++
++void main() {
++  group('success', () {
++    test('success with passed tests is success, with evidence', () {
++      final c = NasiyahAttemptClassifier.classify(ex(
++          result: AttemptState.success,
++          tests: [t('a', AttemptTestStatus.passed, detail: 'ok')]));
++      expect(c.category, AttemptCategory.success);
++      expect(c.evidence.single.source, AttemptEvidenceSource.result);
++    });
++
++    test('a record that says success but has a failed or not-run test is not success', () {
++      for (final status in [AttemptTestStatus.failed, AttemptTestStatus.notRun]) {
++        final c = NasiyahAttemptClassifier.classify(ex(
++            result: AttemptState.success, tests: [t('a', status)]));
++        expect(c.category, AttemptCategory.insufficientData);
++      }
++      expect(cat(ex(result: AttemptState.success)), AttemptCategory.insufficientData);
++    });
++  });
++
++  group('explicit evidence', () {
++    test('a failed test is a test failure', () {
++      final c = NasiyahAttemptClassifier.classify(ex(
++          result: AttemptState.failure,
++          errors: [
++            failure('Menu test failed'),
++            failedTestErr('menu', 'Expected: 3 Actual: 2'),
++          ],
++          tests: [t('menu', AttemptTestStatus.failed, detail: 'Expected: 3 Actual: 2')]));
++      expect(c.category, AttemptCategory.testFailure);
++      expect(c.candidates, [AttemptCategory.testFailure]);
++      expect(c.evidence.first.testName, 'menu');
++    });
++
++    test('an explicit compile or exception text is a code failure', () {
++      for (final text in [
++        'Compilation failed: lib/a.dart:12:5: Error: Expected ;',
++        'syntax error near token',
++        'NoSuchMethodError: the getter x was called on null',
++        "type 'int' is not a subtype of type 'String'",
++        'خطأ في الترجمة',
++      ]) {
++        expect(cat(ex(result: AttemptState.failure, errors: [failure(text)])),
++            AttemptCategory.codeFailure,
++            reason: text);
++      }
++    });
++
++    test('an explicit missing SDK, tool, network or permission is an environment issue', () {
++      for (final text in [
++        'No SDK available',
++        'flutter: command not found',
++        'Connection refused',
++        'permission denied',
++        'no space left on device',
++        'لا يوجد SDK',
++      ]) {
++        expect(cat(ex(result: AttemptState.stopped, errors: [stop(text)])),
++            AttemptCategory.environmentIssue,
++            reason: text);
++      }
++    });
++
++    test('environment evidence in a not-run test detail counts', () {
++      final c = NasiyahAttemptClassifier.classify(ex(
++          result: AttemptState.stopped,
++          errors: [stop('Stopped')],
++          tests: [t('flutter test', AttemptTestStatus.notRun, detail: 'No SDK')]));
++      expect(c.category, AttemptCategory.environmentIssue);
++      expect(c.evidence.single.source, AttemptEvidenceSource.notRunTest);
++    });
++  });
++
++  group('no guessing', () {
++    test('a failure with an unrecognised reason and no tests is insufficient data', () {
++      final c = NasiyahAttemptClassifier.classify(ex(
++          result: AttemptState.failure, errors: [failure('It did not work')]));
++      expect(c.category, AttemptCategory.insufficientData);
++      expect(c.evidence, isEmpty);
++      expect(c.candidates, isEmpty);
++    });
++
++    test('a stop that names no cause is insufficient data', () {
++      expect(cat(ex(result: AttemptState.stopped, errors: [stop('Stopped by the user')])),
++          AttemptCategory.insufficientData);
++    });
++
++    test('an attempt that did not finish is insufficient data, never success', () {
++      final c = NasiyahAttemptClassifier.classify(ex(result: AttemptState.inProgress));
++      expect(c.category, AttemptCategory.insufficientData);
++      expect(c.category, isNot(AttemptCategory.success));
++    });
++
++    test('a failure text that only says "test failed" without a failed test record is insufficient', () {
++      expect(cat(ex(result: AttemptState.failure, errors: [failure('Menu test failed')])),
++          AttemptCategory.insufficientData);
++    });
++
++    test('ambiguous words alone (timeout, error, no such file) are not evidence', () {
++      for (final text in ['timeout', 'error', 'No such file or directory', 'out of memory']) {
++        expect(cat(ex(result: AttemptState.failure, errors: [failure(text)])),
++            AttemptCategory.insufficientData,
++            reason: text);
++      }
++    });
++
++    test('conflicting evidence is not resolved by guessing', () {
++      final c = NasiyahAttemptClassifier.classify(ex(
++          result: AttemptState.failure,
++          errors: [
++            failure('Connection refused'),
++            failedTestErr('api', 'Expected 200'),
++          ],
++          tests: [t('api', AttemptTestStatus.failed, detail: 'Expected 200')]));
++      expect(c.category, AttemptCategory.insufficientData);
++      expect(c.candidates,
++          [AttemptCategory.testFailure, AttemptCategory.environmentIssue]);
++      expect(c.evidence.length, greaterThanOrEqualTo(2));
++    });
++
++    test('the goal and passed-test details are never used as evidence', () {
++      final e = AttemptExtract(
++          number: 1,
++          goal: 'Fix the compilation error and the missing SDK problem',
++          result: AttemptState.failure,
++          errors: [failure('It did not work')],
++          tests: [t('a', AttemptTestStatus.passed, detail: 'syntax error handled ok')]);
++      expect(NasiyahAttemptClassifier.classify(e).category,
++          AttemptCategory.insufficientData);
++    });
++  });
++
++  group('with a real log (read only)', () {
++    late Directory tmp, base, logDir;
++
++    NasiyahAttemptLog open() {
++      var tick = 0;
++      return NasiyahAttemptLog(
++        baseDirectory: () async => base,
++        clock: () => DateTime.utc(2026, 11, 24, 12, 0, tick++),
++      );
++    }
++
++    Map<String, String> snapshot() => {
++          for (final f in logDir.listSync(recursive: true))
++            if (f is File) f.path.substring(logDir.path.length): f.readAsStringSync()
++        };
++
++    setUp(() {
++      tmp = Directory.systemTemp.createTempSync('c18b');
++      base = Directory('${tmp.path}/base')..createSync();
++      logDir = Directory('${base.path}/nasiyah_attempt_log');
++    });
++    tearDown(() => tmp.deleteSync(recursive: true));
++
++    test('classifies every attempt and leaves the log byte-identical', () async {
++      final log = open();
++      const ok = AttemptTestResult(
++          name: 'u', kind: AttemptTestKind.real, status: AttemptTestStatus.passed);
++      const bad = AttemptTestResult(
++          name: 'menu',
++          kind: AttemptTestKind.dart,
++          status: AttemptTestStatus.failed,
++          detail: 'Expected: 3 Actual: 2');
++      const nr = AttemptTestResult(
++          name: 'all',
++          kind: AttemptTestKind.dart,
++          status: AttemptTestStatus.notRun,
++          detail: 'No SDK');
++      await log.begin(goal: 'g1', reason: 'r');
++      await log.finish(1, outcome: AttemptOutcome.success, tests: [ok]);
++      await log.begin(goal: 'g2', reason: 'r');
++      await log.finish(2,
++          outcome: AttemptOutcome.failure, failureReason: 'x', tests: [ok, bad]);
++      await log.begin(goal: 'g3', reason: 'r');
++      await log.finish(3,
++          outcome: AttemptOutcome.stopped, stopReason: 'Stopped', tests: [nr]);
++      await log.begin(goal: 'g4', reason: 'r');
++      await log.begin(goal: 'g5', reason: 'r');
++      await log.finish(5, outcome: AttemptOutcome.failure, failureReason: 'unclear');
++
++      final before = snapshot();
++      final r = await NasiyahAttemptClassifier.classifyAll(open());
++      expect(r.ok, isTrue, reason: r.message);
++      expect(r.value!.map((c) => c.category).toList(), [
++        AttemptCategory.success,
++        AttemptCategory.testFailure,
++        AttemptCategory.environmentIssue,
++        AttemptCategory.insufficientData,
++        AttemptCategory.insufficientData,
++      ]);
++      final one = await NasiyahAttemptClassifier.classifyOne(open(), 2);
++      expect(one.value!.category, AttemptCategory.testFailure);
++      expect((await NasiyahAttemptClassifier.classifyOne(open(), 99)).code,
++          AttemptLogCode.notFound);
++      expect(snapshot(), before);
++      final top = base.listSync().map((e) => e.path.split(Platform.pathSeparator).last).toList();
++      expect(top, [NasiyahAttemptLog.folderName]);
++    });
++
++    test('a damaged log is refused as corrupt with no partial result', () async {
++      final log = open();
++      await log.begin(goal: 'g1', reason: 'r');
++      await log.finish(1,
++          outcome: AttemptOutcome.failure, failureReason: 'x');
++      final entry = File('${logDir.path}/entries/000002.json');
++      entry.writeAsStringSync(
++          entry.readAsStringSync().replaceFirst('"outcome', '"outcomX'));
++      final before = snapshot();
++      final r = await NasiyahAttemptClassifier.classifyAll(open());
++      expect(r.ok, isFalse);
++      expect(r.code, AttemptLogCode.corrupt);
++      expect(r.value, isNull);
++      expect(snapshot(), before);
++    });
++  });
++
++  test('toJson carries category, reason, candidates and evidence', () {
++    final c = NasiyahAttemptClassifier.classify(ex(
++        result: AttemptState.failure,
++        errors: [failure('flutter: command not found')]));
++    final json = jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>;
++    expect(json.keys.toSet(),
++        {'number', 'goal', 'category', 'reason', 'candidates', 'evidence'});
++    expect(json['category'], 'environmentIssue');
++    expect((json['evidence'] as List).single['pattern'], 'command-not-found');
++  });
++}
+diff -ruN a/c12-zip-reader/workspace.json b/c12-zip-reader/workspace.json
+--- a/c12-zip-reader/workspace.json	2026-11-24 11:16:54.000000000 +0000
++++ b/c12-zip-reader/workspace.json	2026-11-24 11:20:39.715494887 +0000
+@@ -910,6 +910,8 @@
+     "android_app/lib/nasiyah/nasiyah_attempt_log.dart": "ca7be54884c5f1ac80a95e92d8145b8930f25ab2b9e0edcd7dd473efcaac4912",
+     "android_app/test/nasiyah/nasiyah_attempt_log_test.dart": "21d6f94bd87a980711b5252d77722107cbefe43a8f6624f9436673702bf74417",
+     "android_app/lib/nasiyah/nasiyah_attempt_extractor.dart": "a1e95f8869c2b049fd1403141e6c7a38a218943a93f8abbe6754061e94d77829",
+-    "android_app/test/nasiyah/nasiyah_attempt_extractor_test.dart": "fe465d3c2d40ec63e5ef3aa67498d40ff767402a0087b4ae9ae417ceddc8f7e9"
++    "android_app/test/nasiyah/nasiyah_attempt_extractor_test.dart": "fe465d3c2d40ec63e5ef3aa67498d40ff767402a0087b4ae9ae417ceddc8f7e9",
++    "android_app/lib/nasiyah/nasiyah_attempt_classifier.dart": "93d9191da9373c197557af466aeff0fc20a2face5d197f97ea06f186f8f5b850",
++    "android_app/test/nasiyah/nasiyah_attempt_classifier_test.dart": "48e7e0a5040052e931d92d6cc8a67733df814cd4dba2eb761c7da209a82cf0e3"
+   }
+ }
+\ No newline at end of file

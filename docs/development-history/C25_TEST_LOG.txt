@@ -1,0 +1,11 @@
+C25 execution log
+=================
+C25_tools/method_evaluator_check.py: 15/15 PASS
+Dart executable: NOT FOUND
+Flutter executable: NOT FOUND
+Flutter test/methods/method_evaluator_test.dart: NOT RUN (SDK unavailable)
+Python reference SHA-256 vector: PASS
+Python reference CRC-32 vector: PASS
+Python reference empty CRC: PASS
+Input archive ZIP integrity: PASS (ZipFile.testzip() returned None)
+Full-project tests: NOT RUN by scope

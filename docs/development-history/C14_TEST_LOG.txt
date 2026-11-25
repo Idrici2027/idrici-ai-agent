@@ -1,0 +1,25 @@
+== C14 report-generation tests (2026-11-24T09:47:38Z)
+-- 1 selftest
+PASS selftest: all real+model pass, dart not run -> NEEDS_REVIEW
+PASS selftest: a real test failed -> REJECTED
+PASS selftest: stable changed -> REJECTED
+PASS selftest: everything executed and passed -> SAFE
+PASS selftest: missing C13 results fails closed
+PASS selftest: output is deterministic
+-- 2 generate from real records into a scratch dir twice; compare to the copy stored in the workspace
+verdict: NEEDS_REVIEW
+verdict: NEEDS_REVIEW
+PASS identical (deterministic, stored copy == fresh generation): CYCLE_REPORT_C14.md
+PASS identical (deterministic, stored copy == fresh generation): CYCLE_REPORT_C14.json
+-- 3 report numbers cross-checked against C13_RESULTS.json
+PASS counts/marks/verdict match C13_RESULTS.json ( 41 passed marks )
+-- 4 stable tree == original C11.zip; workspace == workspace.json
+PASS stable == original C11.zip ( 443 files )
+PASS workspace files == workspace.json current
+PASS stable == baseline
+changed vs baseline: ['android_app/lib/nasiyah/CYCLE_REPORT_C14.json', 'android_app/lib/nasiyah/CYCLE_REPORT_C14.md', 'android_app/lib/nasiyah/release_zip_reader.dart', 'android_app/test/nasiyah/release_zip_reader_test.dart']
+-- 5 static dart check on workspace source (not a compiler)
+checked 200 Dart files; 0 problem(s)
+NOTE: static only - not a compile, not a test run.
+-- 6 reversibility: remove the two report files via patch-style removal on a copy -> back to C12 state
+PASS workspace minus the 2 report files == C12 workspace

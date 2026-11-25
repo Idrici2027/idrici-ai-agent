@@ -1,0 +1,148 @@
+== C24 selector check (C24_tools/method_selector_check.py --baseline C23 --mutate) ==
+PASS الاستيرادات محصورة في اثنين
+PASS لا استيراد dart:io
+PASS لا استيراد dart:async
+PASS لا استيراد dart:convert
+PASS لا استيراد package:crypto
+PASS لا استيراد package:http
+PASS لا استيراد dart:isolate
+PASS المصدر لا يستعمل File( (اختيار نقي)
+PASS المصدر لا يستعمل sha256 (اختيار نقي)
+PASS المصدر لا يستعمل crc32Update( (اختيار نقي)
+PASS المصدر لا يستعمل ZLibDecoder (اختيار نقي)
+PASS المصدر لا يستعمل async/Future (اختيار نقي)
+PASS المصدر لا يستعمل MethodLibrary (اختيار نقي)
+PASS المصدر لا يستعمل MethodDirectory (اختيار نقي)
+PASS المصدر لا يستعمل write (اختيار نقي)
+PASS الدالة العامة selectMethodFor موجودة
+PASS executed دائماً false
+PASS methods.dart يصدّر المحدِّد
+PASS جدول الأساليب مقروء
+PASS MethodGoal: قيم فريدة وغير فارغة
+PASS MethodInput: قيم فريدة وغير فارغة
+PASS MethodOutput: قيم فريدة وغير فارغة
+PASS MethodNeed: قيم فريدة وغير فارغة
+PASS كل قيم الجدول معرَّفة في التعدادات
+PASS أسماء المنفَّذ في الجدول موجودة حرفياً في builtInRegisteredMethods
+PASS كل أسلوب منفَّذ في السجل له ملف تعريف
+PASS معرّفات المكتبة فريدة ومعروفة
+PASS library:add-name ← عضو addName موجود في MethodLibrary
+PASS library:research ← عضو research موجود في MethodLibrary
+PASS library:sync-when-online ← عضو syncWhenOnline موجود في MethodLibrary
+PASS library:explain ← عضو explain موجود في MethodLibrary
+PASS library:deepen ← عضو deepen موجود في MethodLibrary
+PASS library:exam-generate ← عضو newExam موجود في MethodLibrary
+PASS library:exam-grade ← عضو gradeExam موجود في MethodLibrary
+PASS library:progress ← عضو progressOf موجود في MethodLibrary
+PASS library:delete ← عضو deleteMethod موجود في MethodLibrary
+PASS ملف التوثيق 01-sha256-checksum.md موجود
+PASS ملف التوثيق 02-crc32-integrity-check.md موجود
+PASS ملف التوثيق 03-raw-deflate-inflate.md موجود
+PASS ملف التوثيق 04-atomic-file-write.md موجود
+PASS ملف التوثيق 05-add-method-name.md موجود
+PASS ملف التوثيق 06-research-and-learn.md موجود
+PASS ملف التوثيق 07-sync-when-online.md موجود
+PASS ملف التوثيق 08-explain-and-deepen.md موجود
+PASS ملف التوثيق 08-explain-and-deepen.md موجود
+PASS ملف التوثيق 09-exam-generate-and-grade.md موجود
+PASS ملف التوثيق 09-exam-generate-and-grade.md موجود
+PASS ملف التوثيق 10-progress-of.md موجود
+PASS ملف التوثيق 11-delete-method.md موجود
+PASS الهدف verifyIntegrity: له أسلوب
+PASS الهدف fingerprintContent: له أسلوب
+PASS الهدف readReleaseZip: له أسلوب
+PASS الهدف persistSmallState: له أسلوب
+PASS الهدف registerMethod: له أسلوب
+PASS الهدف learnMethod: له أسلوب
+PASS الهدف syncMethods: له أسلوب
+PASS الهدف explainMethod: له أسلوب
+PASS الهدف examineMethod: له أسلوب
+PASS الهدف summarizeProgress: له أسلوب
+PASS الهدف removeMethod: له أسلوب
+PASS الهدف other: لا أسلوب (مقصود)
+PASS C23 01-sha256-checksum.md يسند: ليس توثيقاً للمصدر ولا توقيعاً
+PASS C23 02-crc32-integrity-check.md يسند: غير تشفيري
+PASS C23 02-crc32-integrity-check.md يسند: احتمال تصادم ملحوظ
+PASS C23 02-crc32-integrity-check.md يسند: فحص سريع
+PASS C23 03-raw-deflate-inflate.md يسند: قراءة فقط
+PASS C23 03-raw-deflate-inflate.md يسند: ZIP64
+PASS C23 03-raw-deflate-inflate.md يسند: للاستخراج يلزم مُنادٍ يكتب بنفسه
+PASS C23 04-atomic-file-write.md يسند: لا `fsync` للمجلد
+PASS C23 04-atomic-file-write.md يسند: لا قفل بين عمليات متزامنة
+PASS C23 04-atomic-file-write.md يسند: غير مناسب للبيانات الكبيرة
+PASS C23 06-research-and-learn.md يسند: waiting = true
+PASS C23 10-progress-of.md يسند: آخر **20** امتحاناً
+PASS C23 11-delete-method.md يسند: الحذف **نهائي**
+PASS SHA-256 يعجز عن مقاومة العبث فقط
+PASS CRC-32 يعجز عن العبث والتصادم
+PASS القارئ يعجز عن الاستخراج وميزات ZIP غير المدعومة
+PASS الكتابة الذرّية تعجز عن الثلاثة الموثَّقة
+PASS نمذجة: ملف بلا شروط ← SHA-256
+PASS نمذجة: طلب الأخف ← CRC-32
+PASS نمذجة: مخرج CRC ← CRC-32
+PASS نمذجة: مقاومة التصادم ← SHA-256
+PASS نمذجة: مقاومة العبث ← لا شيء
+PASS نمذجة: بلا مدخلات ← لا شيء
+PASS نمذجة: بصمة نص ← SHA-256
+PASS نمذجة: ZIP ← القارئ
+PASS نمذجة: استخراج إلى القرص ← لا شيء
+PASS نمذجة: حفظ حالة صغيرة ← ذرّية
+PASS نمذجة: بيانات كبيرة ← لا شيء
+PASS نمذجة: بحث بلا خادم ← لا شيء
+PASS نمذجة: بحث مع خادم ← research
+PASS نمذجة: شرح محفوظ بلا خادم ← explain
+PASS نمذجة: تصحيح بلا إجابات ← لا شيء
+PASS نمذجة: تصحيح كامل ← exam-grade
+PASS نمذجة: تقدّم ← progress
+PASS نمذجة: حذف ← delete
+PASS نمذجة: إضافة ← add-name
+PASS نمذجة: مزامنة ← sync
+PASS نمذجة: هدف غير موثَّق ← لا شيء
+PASS نمذجة: سجل بلا الأساليب ← لا اختيار
+PASS اختبارات Dart مكتوبة (≥ 20)
+PASS المعدَّل عن C23 = methods.dart وworkspace.json فقط
+PASS لا ملف محذوف عن C23
+PASS المضاف عن C23 = ملفات C24 المعلنة فقط
+PASS تعديل methods.dart إضافي فقط (تعليق + export)
+PASS بصمات workspace.json تطابق القرص
+
+106/106 passed
+
+== تطفير ==
+رُفضت: استيراد dart:io
+رُفضت: اسم CRC خاطئ
+رُفضت: ملف توثيق خاطئ
+رُفضت: حذف حدّ العبث من SHA-256
+رُفضت: استدعاء crc32Update داخل المحدِّد
+رُفضت: معرّف مكتبة مكسور
+رُفضت: executed=true
+رُفضت: تغيير ضمان SHA-256
+رُفضت: هدف other يحصل على أسلوب
+رُفضت: حذف التصدير من methods.dart
+رُفضت: استعمال File
+mutants: 11 rejected: 11
+
+== regression: C21 / C20 model checks ==
+MODEL RESULT: 59/59 checks passed; 6 suggestions over 4 open gaps; 7 mutants rejected.
+MODEL RESULT: 11/11 checks passed; 5 gaps found in supplied C9 inventory.
+
+== older checks that now fail BY DESIGN because C24 adds files (tools not modified) ==
+FAIL lib/methods holds exactly the three expected files: ['method_directory.dart', 'method_entry.dart', 'method_selector.dart', 'methods.dart']
+FAIL no non-doc file changed vs C22: ['android_app/lib/methods/method_selector.dart', 'android_app/lib/methods/methods.dart', 'android_app/test/methods/method_selector_test.dart']
+
+== stable tree untouched: diff -rq C23/idrici-ai-agent-main vs this tree ==
+IDENTICAL (byte for byte)
+
+== docs/ untouched vs C23 ==
+IDENTICAL (byte for byte)
+
+== bracket balance of the two Dart files (textual, comments/strings stripped) ==
+method_selector.dart balanced
+method_selector_test.dart balanced
+
+== patch: apply to a fresh C23 extraction, compare, reverse, compare (executed) ==
+APPLIED == delivered
+REVERSE RESTORES C23 BYTE FOR BYTE
+
+== Dart tests ==
+NOT RUN: no Dart/Flutter SDK. method_selector.dart and its 24 tests were written but never compiled or executed.

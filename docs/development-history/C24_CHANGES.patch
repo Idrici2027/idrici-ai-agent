@@ -1,0 +1,1125 @@
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_selector.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_selector.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_selector.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_selector.dart	2026-11-24 12:58:14.709140922 +0000
+@@ -0,0 +1,757 @@
++import '../nasiyah/nasiyah_method_suggester.dart';
++import 'method_entry.dart';
++
++/// C24 — اختيار تلقائي للأسلوب أو الخوارزمية الأنسب لمهمة، اعتماداً على توثيق
++/// C23 (`lib/methods/docs/`).
++///
++/// **اختيار فقط، لا تنفيذ.** الدالة [selectMethodFor] نقية: لا تستدعي أي
++/// خوارزمية، ولا تقرأ ولا تكتب ملفاً، ولا تستعمل الشبكة، ولا تلمس
++/// `MethodLibrary` ولا `MethodDirectory` ولا أي نظام آخر. تأخذ وصفاً للمهمة
++/// ([MethodTask]) وتُرجع [MethodSelection] فيه الاختيار وأسبابه والبدائل.
++///
++/// المقارنة بأربعة أبعاد، كل بُعد مأخوذ من قسمه في ملفات C23:
++///  * **الهدف**: [MethodProfile.goals] ← «الاسم والهدف» و«المجالات المناسبة»؛
++///  * **المدخلات المتاحة**: [MethodProfile.inputsAnyOf] و[MethodProfile.inputsAllOf]
++///    ← «المدخلات»؛
++///  * **المخرجات المطلوبة**: [MethodProfile.outputs] ← «المخرجات»؛
++///  * **الكفاءة والحدود**: [MethodProfile.cannotMeet] و[MethodProfile.limitsAr]
++///    ← «الحدود وما لا يناسبه».
++///
++/// **لا اختيار مخترَع:** المرشَّح الذي يخالف أي بُعد يُرفض مع سببه. إن رُفض
++/// الجميع أو لم يوجد أسلوب موثَّق للهدف يكون [MethodSelection.chosen] `null`
++/// ويُصرَّح بذلك. اقتراحات الكتالوج الستة غير منفَّذة فلا تدخل في الاختيار
++/// أبداً (C23 §14).
++///
++/// حدّ معروف: جدول [methodSelectorProfiles] مكتوب بيد المطوّر من C23؛ إن تغيّر
++/// أسلوب في الكود فعلى المطوّر تحديثه. الأساليب المنفَّذة تُتحقَّق من وجودها في
++/// `builtInRegisteredMethods` عند كل نداء، فما حُذف من السجل لا يُختار.
++
++/// هدف المهمة.
++enum MethodGoal {
++  verifyIntegrity('التحقق من سلامة محتوى (كشف التلف أو عدم التطابق)'),
++  fingerprintContent('بصمة حتمية لمحتوى (كشف التكرار أو المقارنة)'),
++  readReleaseZip('قراءة أرشيف ZIP لإصدار GitHub وفك عناصره'),
++  persistSmallState('حفظ ملف حالة صغير دون خطر ملف نصف مكتوب'),
++  registerMethod('تسجيل اسم أسلوب في مكتبة المستخدم'),
++  learnMethod('جعل إدريسي يتعلّم أسلوباً مسجَّلاً من مصادر موثَّقة'),
++  syncMethods('إعادة محاولة ما أُجِّل وتحديث المعرفة المتقادمة'),
++  explainMethod('شرح أسلوب متعلَّم أو التعمّق في نقطة منه'),
++  examineMethod('امتحان أسلوب متعلَّم وتصحيح الإجابات'),
++  summarizeProgress('تلخيص تقدّم المستخدم في أسلوب'),
++  removeMethod('حذف أسلوب مع معارفه وامتحاناته'),
++
++  /// مهمة لا هدف موثَّق لها في C23: لا يُختار لها شيء.
++  other('مهمة خارج ما توثّقه C23');
++
++  const MethodGoal(this.labelAr);
++  final String labelAr;
++}
++
++/// مدخل متاح للمهمة (ما يملكه المُنادي فعلاً).
++enum MethodInput {
++  bytes('بايتات'),
++  text('نص'),
++  file('ملف على القرص'),
++  byteStream('بث بايتات مجزّأ'),
++  zipFile('ملف أرشيف ZIP'),
++  methodName('اسم أسلوب'),
++  methodRecord('سجل أسلوب موجود'),
++  learnedMethodRecord('سجل أسلوب متعلَّم (له معرفة محفوظة)'),
++  methodRegistry('سجل الأساليب المحلي'),
++  focusText('نقطة تعمّق'),
++  generatedExam('امتحان مولَّد'),
++  examAnswers('إجابات الامتحان'),
++  cachedExplanation('شرح محفوظ محلياً'),
++  serverConnection('اتصال بالخادم');
++
++  const MethodInput(this.labelAr);
++  final String labelAr;
++}
++
++/// مخرج مطلوب من المهمة.
++enum MethodOutput {
++  crc32Value('قيمة CRC-32 (عدد 32 بتاً كما في رأس ZIP)'),
++  hexDigest('بصمة SHA-256 سداسية'),
++  archiveEntryList('قائمة عناصر الأرشيف'),
++  archiveEntryBytes('محتوى عنصر من الأرشيف بعد الفك'),
++  persistedFile('ملف محفوظ كاملاً'),
++  methodRecord('سجل أسلوب'),
++  learnedKnowledge('معرفة محفوظة محلياً'),
++  changedCount('عدد الأساليب التي تغيّرت حالتها'),
++  explanation('شرح تعليمي'),
++  deepDive('تعمّق في نقطة'),
++  examQuestions('أسئلة امتحان'),
++  gradingResult('نتيجة تصحيح'),
++  progressSummary('ملخص تقدّم'),
++  deletionPreview('معاينة الحذف'),
++  deletion('حذف فعلي');
++
++  const MethodOutput(this.labelAr);
++  final String labelAr;
++}
++
++/// شرط إضافي تطلبه المهمة؛ المرشَّح الذي يوثّق C23 عجزه عنه يُرفض.
++enum MethodNeed {
++  tamperResistance('مقاومة العبث المتعمَّد'),
++  collisionResistance('مقاومة التصادم'),
++  extractToDisk('استخراج العناصر إلى القرص'),
++  unsupportedZipFeatures('أرشيف ZIP64 أو مشفَّر أو متعدد الأقراص أو بطريقة ضغط غير 0 و8'),
++  largeOrFrequentData('بيانات كبيرة أو كتابة متكررة جداً'),
++  concurrentWriters('كُتّاب متزامنون'),
++  powerLossDurability('بقاء البيانات بعد انقطاع الطاقة');
++
++  const MethodNeed(this.labelAr);
++  final String labelAr;
++}
++
++/// وصف المهمة المطلوب اختيار أسلوب لها.
++class MethodTask {
++  const MethodTask({
++    required this.goal,
++    this.availableInputs = const {},
++    this.requiredOutputs = const {},
++    this.needs = const {},
++    this.preferLightweight = false,
++    this.description = '',
++  });
++
++  final MethodGoal goal;
++
++  /// ما يملكه المُنادي فعلاً. ما لم يُذكر هنا يُعدّ غير متاح.
++  final Set<MethodInput> availableInputs;
++
++  /// ما يجب أن ينتجه الأسلوب. فارغ = لا شرط على المخرجات.
++  final Set<MethodOutput> requiredOutputs;
++
++  /// شروط إضافية؛ كل شرط يوثّق C23 عجز مرشَّح عنه يُسقطه.
++  final Set<MethodNeed> needs;
++
++  /// عند تساوي المرشَّحين يُرجَّح الأخف (CRC-32 وصفه C23 بأنه فحص سريع).
++  final bool preferLightweight;
++
++  /// نص حر للعرض فقط؛ لا يدخل في المقارنة.
++  final String description;
++
++  Map<String, Object?> toJson() => {
++        'goal': goal.name,
++        'available_inputs': [for (final i in availableInputs) i.name],
++        'required_outputs': [for (final o in requiredOutputs) o.name],
++        'needs': [for (final n in needs) n.name],
++        'prefer_lightweight': preferLightweight,
++        'description': description,
++      };
++}
++
++/// ملف تعريف أسلوب موثَّق في C23: ما يقبله وما ينتجه وما لا يستطيعه.
++///
++/// الأساليب المنفَّذة تُعرَّف بـ[registeredName] (اسمها في
++/// `builtInRegisteredMethods`)، وعمليات `MethodLibrary` بـ[libraryId].
++class MethodProfile {
++  const MethodProfile({
++    this.registeredName,
++    this.libraryId,
++    this.libraryName,
++    required this.docFile,
++    required this.goals,
++    this.inputsAnyOf = const {},
++    this.inputsAllOf = const {},
++    required this.outputs,
++    this.cannotMeet = const {},
++    this.limitsAr = const [],
++    this.strength = 1,
++    this.lightweight = false,
++  }) : assert(
++          (registeredName != null) != (libraryId != null),
++          'registeredName أو libraryId، واحد فقط',
++        );
++
++  /// اسم الأسلوب المنفَّذ في `builtInRegisteredMethods` (أو `null`).
++  final String? registeredName;
++
++  /// معرّف عملية في `MethodLibrary` بصيغة `library:...` (أو `null`).
++  final String? libraryId;
++
++  /// اسم العرض لعملية المكتبة.
++  final String? libraryName;
++
++  /// ملف C23 الذي استُمدّت منه البيانات.
++  final String docFile;
++  final Set<MethodGoal> goals;
++
++  /// يكفي توفر واحد منها (فارغ = لا شرط).
++  final Set<MethodInput> inputsAnyOf;
++
++  /// يجب توفرها كلها.
++  final Set<MethodInput> inputsAllOf;
++  final Set<MethodOutput> outputs;
++
++  /// شروط يوثّق C23 عجز الأسلوب عنها، مع السبب.
++  final Map<MethodNeed, String> cannotMeet;
++
++  /// حدود موثَّقة تُعرض مع كل اختيار.
++  final List<String> limitsAr;
++
++  /// قوة الضمان الموثَّق للترجيح عند التساوي (الأكبر أقوى).
++  final int strength;
++
++  /// وصفه C23 بأنه سريع/خفيف (للترجيح عند طلب الأخف).
++  final bool lightweight;
++}
++
++/// الأحكام الممكنة لمرشَّح.
++enum MethodVerdict { chosen, viableAlternative, rejected }
++
++/// تقييم مرشَّح واحد: حكمه وأسبابه حسب الأبعاد الأربعة.
++class MethodAssessment {
++  const MethodAssessment({
++    required this.id,
++    required this.name,
++    required this.origin,
++    required this.docFile,
++    required this.verdict,
++    required this.reasons,
++    required this.limits,
++  });
++
++  /// للمنفَّذ نفس معرّف `MethodEntry` (`builtin:...`)، ولعملية المكتبة `library:...`.
++  final String id;
++  final String name;
++
++  /// أين يوجد الأصل في المشروع.
++  final String origin;
++  final String docFile;
++  final MethodVerdict verdict;
++
++  /// أسباب الحكم، كل سطر يبدأ باسم البُعد (الهدف/المدخلات/المخرجات/الحدود/الترجيح).
++  final List<String> reasons;
++
++  /// الحدود الموثَّقة للأسلوب (تُعرض للمختار والبدائل الصالحة).
++  final List<String> limits;
++
++  Map<String, Object?> toJson() => {
++        'id': id,
++        'name': name,
++        'origin': origin,
++        'doc': 'android_app/lib/methods/docs/$docFile',
++        'verdict': verdict.name,
++        'reasons': reasons,
++        'limits': limits,
++      };
++}
++
++/// قاعدة الترجيح عند صلاحية أكثر من مرشَّح.
++const String selectionTieBreakRuleAr =
++    'عند صلاحية أكثر من مرشَّح يُرجَّح الأقوى ضماناً موثَّقاً، أو الأخف إن طُلب '
++    'ذلك (preferLightweight)، وعند التساوي التام الأسبق في الجدول.';
++
++/// نتيجة الاختيار.
++class MethodSelection {
++  const MethodSelection({
++    required this.task,
++    required this.chosen,
++    required this.alternatives,
++    required this.notes,
++    required this.explanationAr,
++  });
++
++  final MethodTask task;
++
++  /// الأسلوب المختار، أو `null` إن لم يوجد أسلوب مناسب (يُصرَّح به في
++  /// [explanationAr] ولا يُخترع شيء).
++  final MethodAssessment? chosen;
++
++  /// البدائل الصالحة أولاً ثم المرفوضة مع أسبابها (للهدف نفسه فقط).
++  final List<MethodAssessment> alternatives;
++  final List<String> notes;
++
++  /// خلاصة عربية للنتيجة.
++  final String explanationAr;
++
++  bool get hasSuitableMethod => chosen != null;
++
++  /// دائماً `false`: الاختيار لا ينفّذ الخوارزمية ولا يغيّر شيئاً.
++  bool get executed => false;
++
++  String summaryAr() {
++    final b = StringBuffer(explanationAr);
++    final c = chosen;
++    if (c != null) {
++      b
++        ..writeln()
++        ..writeln('الاختيار: ${c.name} (${c.id})')
++        ..writeln('الموضع: ${c.origin}');
++      for (final r in c.reasons) {
++        b.writeln('  - $r');
++      }
++      for (final l in c.limits) {
++        b.writeln('  ! حدّ: $l');
++      }
++    }
++    if (alternatives.isNotEmpty) {
++      b
++        ..writeln()
++        ..writeln('البدائل:');
++      for (final a in alternatives) {
++        final tag = a.verdict == MethodVerdict.viableAlternative
++            ? 'صالح'
++            : 'مرفوض';
++        b.writeln('* ${a.name} [$tag]');
++        for (final r in a.reasons) {
++          b.writeln('    - $r');
++        }
++      }
++    }
++    for (final n in notes) {
++      b.writeln(n);
++    }
++    return b.toString().trimRight();
++  }
++
++  Map<String, Object?> toJson() => {
++        'task': task.toJson(),
++        'has_suitable_method': hasSuitableMethod,
++        'explanation': explanationAr,
++        'chosen': chosen?.toJson(),
++        'alternatives': [for (final a in alternatives) a.toJson()],
++        'notes': notes,
++        'executed': executed,
++      };
++}
++
++/// جدول الأساليب الموثَّقة في C23 (الأساليب المنفَّذة الأربعة وعمليات
++/// `MethodLibrary`). اقتراحات الكتالوج غير المنفَّذة ليست فيه عمداً.
++const List<MethodProfile> methodSelectorProfiles = [
++  // ── الأساليب المنفَّذة (C23 §01–§04) ──
++  MethodProfile(
++    registeredName: 'SHA-256 checksum',
++    docFile: '01-sha256-checksum.md',
++    goals: {MethodGoal.verifyIntegrity, MethodGoal.fingerprintContent},
++    inputsAnyOf: {
++      MethodInput.bytes,
++      MethodInput.text,
++      MethodInput.file,
++      MethodInput.byteStream,
++    },
++    outputs: {MethodOutput.hexDigest},
++    cannotMeet: {
++      MethodNeed.tamperResistance:
++          'ليس توثيقاً للمصدر ولا توقيعاً: لا مفتاح فيه (C23 §01)',
++    },
++    limitsAr: [
++      'يكشف التلف لا العبث المتعمَّد: البصمات المرجعية تُقرأ من الأرشيف نفسه.',
++      'contentSha256 تعتمد ترتيب الحقول وعددها.',
++      'لا يصلح لتخزين كلمات المرور.',
++    ],
++    strength: 2,
++  ),
++  MethodProfile(
++    registeredName: 'CRC-32 integrity check',
++    docFile: '02-crc32-integrity-check.md',
++    goals: {MethodGoal.verifyIntegrity},
++    inputsAnyOf: {
++      MethodInput.bytes,
++      MethodInput.byteStream,
++      MethodInput.file,
++    },
++    outputs: {MethodOutput.crc32Value},
++    cannotMeet: {
++      MethodNeed.tamperResistance: 'غير تشفيري: يسهل صنع محتوى بالمجموع نفسه (C23 §02)',
++      MethodNeed.collisionResistance:
++          '32 بتاً فقط: احتمال تصادم ملحوظ في المجموعات الكبيرة (C23 §02)',
++    },
++    limitsAr: [
++      'كشف التلف العرضي فقط؛ يُستعمل مع SHA-256 في مسار النسخ الاحتياطية.',
++      'لا يعالج ZIP64 بحد ذاته.',
++    ],
++    strength: 1,
++    lightweight: true,
++  ),
++  MethodProfile(
++    registeredName: 'Raw DEFLATE inflate via dart:io ZLibDecoder',
++    docFile: '03-raw-deflate-inflate.md',
++    goals: {MethodGoal.readReleaseZip},
++    inputsAnyOf: {MethodInput.zipFile},
++    outputs: {MethodOutput.archiveEntryList, MethodOutput.archiveEntryBytes},
++    cannotMeet: {
++      MethodNeed.extractToDisk:
++          'قراءة فقط: لا يكتب ولا يستخرج، والاستخراج يلزمه مُنادٍ يكتب بنفسه (C23 §03)',
++      MethodNeed.unsupportedZipFeatures:
++          'يرفض ZIP64 والتشفير والأقراص المتعددة وطرق ضغط غير 0 و8 (C23 §03)',
++    },
++    limitsAr: [
++      'readBytes يحمّل العنصر كله في الذاكرة ضمن maxBytes (8 ميغابايت افتراضياً).',
++      'التحقق النهائي من CRC عند آخر البث: الاستثناء الأخير يُبطل ما قُرئ.',
++      'لا مُنادٍ له في lib/ حالياً؛ يغطيه اختبار الوحدة فقط.',
++    ],
++  ),
++  MethodProfile(
++    registeredName: 'Atomic file write (temp file then rename)',
++    docFile: '04-atomic-file-write.md',
++    goals: {MethodGoal.persistSmallState},
++    inputsAnyOf: {MethodInput.text},
++    outputs: {MethodOutput.persistedFile},
++    cannotMeet: {
++      MethodNeed.largeOrFrequentData:
++          'يعيد كتابة الملف كله في كل مرة (C23 §04)',
++      MethodNeed.concurrentWriters: 'لا قفل بين عمليات متزامنة (C23 §04)',
++      MethodNeed.powerLossDurability:
++          'الذرّية ضمان rename فقط، ولا fsync للمجلد (C23 §04)',
++    },
++    limitsAr: [
++      'مناسب لملفات حالة صغيرة تُعاد كتابتها كاملة.',
++      'MemoryMethodRegistryStore بديل في الذاكرة للاختبارات بلا كتابة على القرص.',
++    ],
++  ),
++
++  // ── عمليات MethodLibrary (C23 §05–§11) ──
++  MethodProfile(
++    libraryId: 'library:add-name',
++    libraryName: 'إضافة اسم أسلوب (MethodLibrary.addName)',
++    docFile: '05-add-method-name.md',
++    goals: {MethodGoal.registerMethod},
++    inputsAllOf: {MethodInput.methodName},
++    outputs: {MethodOutput.methodRecord},
++    limitsAr: [
++      'الاسم وحده ليس تعلماً: لا بحث ولا معرفة.',
++      'المطابقة حرفية بعد التوحيد؛ لا ترادف ولا تقريب.',
++      'الحدّ الأقصى 200 أسلوب، والاسم بين 2 و80 حرفاً.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:research',
++    libraryName: 'البحث والتعلّم (MethodLibrary.research)',
++    docFile: '06-research-and-learn.md',
++    goals: {MethodGoal.learnMethod},
++    inputsAllOf: {MethodInput.methodRecord, MethodInput.serverConnection},
++    outputs: {MethodOutput.learnedKnowledge, MethodOutput.methodRecord},
++    limitsAr: [
++      'يحتاج الخادم؛ عند انقطاع الاتصال يبقى الأسلوب منتظراً (waiting) ولا يتعلّم.',
++      'لا يرمي عند فشل الخادم: يسجّل الحالة في السجل.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:sync-when-online',
++    libraryName: 'المزامنة عند توفر الاتصال (MethodLibrary.syncWhenOnline)',
++    docFile: '07-sync-when-online.md',
++    goals: {MethodGoal.syncMethods},
++    inputsAllOf: {MethodInput.methodRegistry, MethodInput.serverConnection},
++    outputs: {MethodOutput.changedCount},
++    limitsAr: [
++      'متسلسل: أسلوب بعد آخر، ويتوقف عند أول سجل يبقى منتظراً.',
++      'لا جدولة ذاتية: يجب على المُنادي استدعاؤه.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:explain',
++    libraryName: 'الشرح (MethodLibrary.explain)',
++    docFile: '08-explain-and-deepen.md',
++    goals: {MethodGoal.explainMethod},
++    inputsAnyOf: {MethodInput.serverConnection, MethodInput.cachedExplanation},
++    inputsAllOf: {MethodInput.learnedMethodRecord},
++    outputs: {MethodOutput.explanation},
++    limitsAr: [
++      'أول توليد لكل لغة يحتاج اتصالاً؛ المحفوظ يُعاد بلا إنترنت.',
++      'الأقسام grounded = false ليست مسنَدة إلى مصادر الحزمة.',
++      'لا يصلح لأسلوب لم يُبحث.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:deepen',
++    libraryName: 'التعمّق (MethodLibrary.deepen)',
++    docFile: '08-explain-and-deepen.md',
++    goals: {MethodGoal.explainMethod},
++    inputsAllOf: {
++      MethodInput.learnedMethodRecord,
++      MethodInput.focusText,
++      MethodInput.serverConnection,
++    },
++    outputs: {MethodOutput.deepDive},
++    limitsAr: [
++      'أي تعمّق جديد يحتاج اتصالاً (المطابق لمحفوظ سابق يُعاد بلا اتصال).',
++      'نقطة التعمّق بين 2 و200 حرف، والمحفوظ منها 30 كحد أقصى.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:exam-generate',
++    libraryName: 'توليد الامتحان (MethodLibrary.newExam)',
++    docFile: '09-exam-generate-and-grade.md',
++    goals: {MethodGoal.examineMethod},
++    inputsAllOf: {MethodInput.learnedMethodRecord, MethodInput.serverConnection},
++    outputs: {MethodOutput.examQuestions},
++    limitsAr: [
++      'الأسئلة مولَّدة آلياً ولا تُنسب لامتحان رسمي.',
++      'يحتاج معرفة مكتسبة واتصالاً بالخادم.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:exam-grade',
++    libraryName: 'تصحيح الامتحان (MethodLibrary.gradeExam)',
++    docFile: '09-exam-generate-and-grade.md',
++    goals: {MethodGoal.examineMethod},
++    inputsAllOf: {
++      MethodInput.learnedMethodRecord,
++      MethodInput.generatedExam,
++      MethodInput.examAnswers,
++      MethodInput.serverConnection,
++    },
++    outputs: {MethodOutput.gradingResult},
++    limitsAr: [
++      'يصحّح الأسئلة المجاب عنها فقط؛ غير المجاب = 0.',
++      'تُحسب النسبة على الخادم لا من النموذج.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:progress',
++    libraryName: 'حساب التقدّم (MethodLibrary.progressOf)',
++    docFile: '10-progress-of.md',
++    goals: {MethodGoal.summarizeProgress},
++    inputsAllOf: {MethodInput.methodRecord},
++    outputs: {MethodOutput.progressSummary},
++    limitsAr: [
++      'يخص آخر 20 امتحاناً فقط.',
++      'المتوسط غير موزون بالمستوى.',
++    ],
++  ),
++  MethodProfile(
++    libraryId: 'library:delete',
++    libraryName: 'حذف الأسلوب ومعارفه (MethodLibrary.deleteMethod)',
++    docFile: '11-delete-method.md',
++    goals: {MethodGoal.removeMethod},
++    inputsAllOf: {MethodInput.methodRecord},
++    outputs: {MethodOutput.deletionPreview, MethodOutput.deletion},
++    limitsAr: [
++      'الحذف نهائي؛ لا تراجع من المكتبة.',
++      'ليس معاملة ذرّية: قد تُحذف صفوف ثم يفشل غيرها فتُعاد المحاولة.',
++    ],
++  ),
++];
++
++String _join(Iterable<String> labels) => labels.join('، ');
++
++class _Candidate {
++  _Candidate(this.profile, this.id, this.name, this.origin);
++  final MethodProfile profile;
++  final String id;
++  final String name;
++  final String origin;
++}
++
++class _Evaluation {
++  final List<String> passes = [];
++  final List<String> failures = [];
++  bool get viable => failures.isEmpty;
++}
++
++_Evaluation _evaluate(MethodProfile p, MethodTask t) {
++  final e = _Evaluation();
++  e.passes.add('الهدف: يطابق «${t.goal.labelAr}» (${p.docFile}).');
++
++  final available = t.availableInputs;
++  if (p.inputsAnyOf.isNotEmpty) {
++    final hit = [for (final i in p.inputsAnyOf) if (available.contains(i)) i];
++    if (hit.isEmpty) {
++      e.failures.add(
++        'المدخلات: لا يتوفر أيٌّ مما يقبله (${_join(p.inputsAnyOf.map((i) => i.labelAr))}).',
++      );
++    } else {
++      e.passes.add(
++        'المدخلات: يقبل ${_join(hit.map((i) => i.labelAr))} وهو متاح.',
++      );
++    }
++  }
++  final missing = p.inputsAllOf.difference(available);
++  if (missing.isNotEmpty) {
++    e.failures.add(
++      'المدخلات: ينقص ${_join(missing.map((i) => i.labelAr))}.',
++    );
++  } else if (p.inputsAllOf.isNotEmpty) {
++    e.passes.add(
++      'المدخلات: ${_join(p.inputsAllOf.map((i) => i.labelAr))} متاحة.',
++    );
++  }
++
++  final missingOut = t.requiredOutputs.difference(p.outputs);
++  if (missingOut.isNotEmpty) {
++    e.failures.add(
++      'المخرجات: لا ينتج ${_join(missingOut.map((o) => o.labelAr))} '
++      '(ينتج ${_join(p.outputs.map((o) => o.labelAr))}).',
++    );
++  } else if (t.requiredOutputs.isEmpty) {
++    e.passes.add(
++      'المخرجات: لم تُحدَّد مخرجات مطلوبة؛ ينتج ${_join(p.outputs.map((o) => o.labelAr))}.',
++    );
++  } else {
++    e.passes.add(
++      'المخرجات: ينتج كل المطلوب (${_join(t.requiredOutputs.map((o) => o.labelAr))}).',
++    );
++  }
++
++  for (final need in t.needs) {
++    final why = p.cannotMeet[need];
++    if (why != null) {
++      e.failures.add('الحدود: لا يلبّي «${need.labelAr}» — $why.');
++    } else {
++      e.passes.add(
++        'الحدود: لا حدّ موثَّق في C23 يمنع «${need.labelAr}»، '
++        'لكنه غير مؤكَّد صراحةً لهذا الأسلوب.',
++      );
++    }
++  }
++  return e;
++}
++
++int _rank(MethodProfile p, MethodTask t) =>
++    (t.preferLightweight && p.lightweight ? 10 : 0) + p.strength;
++
++/// يختار الأسلوب أو الخوارزمية الأنسب لـ[task] من الأساليب الموثَّقة في C23.
++///
++/// لا تنفّذ ما تختاره. [builtInMethods] يُستبدل في الاختبارات فقط؛ افتراضه
++/// السجل الأصلي `builtInRegisteredMethods`.
++MethodSelection selectMethodFor(
++  MethodTask task, {
++  Iterable<RegisteredMethod> builtInMethods = builtInRegisteredMethods,
++}) {
++  final registry = <String, RegisteredMethod>{};
++  for (final m in builtInMethods) {
++    registry.putIfAbsent(normalizeMethodName(m.name), () => m);
++  }
++
++  final notes = <String>[
++    'الاختيار استشاري: لم يُنفَّذ أي أسلوب ولم يُكتب أو يُغيَّر شيء.',
++    'اقتراحات الكتالوج الستة غير منفَّذة فلا تدخل في الاختيار (C23 §14).',
++  ];
++
++  final candidates = <_Candidate>[];
++  for (final p in methodSelectorProfiles) {
++    if (!p.goals.contains(task.goal)) continue;
++    final regName = p.registeredName;
++    if (regName != null) {
++      final reg = registry[normalizeMethodName(regName)];
++      if (reg == null) {
++        notes.add(
++          'استُبعد «$regName»: غير مسجَّل في builtInRegisteredMethods حالياً.',
++        );
++        continue;
++      }
++      candidates.add(_Candidate(
++        p,
++        'builtin:${normalizeMethodName(reg.name)}',
++        reg.name,
++        reg.where,
++      ));
++    } else {
++      candidates.add(_Candidate(
++        p,
++        p.libraryId!,
++        p.libraryName ?? p.libraryId!,
++        userMethodsOrigin,
++      ));
++    }
++  }
++
++  if (candidates.isEmpty) {
++    notes.add('لم يُخترع اختيار: لا أسلوب موثَّق في C23 لهذا الهدف.');
++    return MethodSelection(
++      task: task,
++      chosen: null,
++      alternatives: const [],
++      notes: notes,
++      explanationAr:
++          'لا يوجد أسلوب مناسب: لا أسلوب موثَّق في C23 للهدف «${task.goal.labelAr}».',
++    );
++  }
++
++  final evals = [for (final c in candidates) _evaluate(c.profile, task)];
++
++  _Candidate? best;
++  var bestRank = -1;
++  var viableCount = 0;
++  for (var i = 0; i < candidates.length; i++) {
++    if (!evals[i].viable) continue;
++    viableCount++;
++    final r = _rank(candidates[i].profile, task);
++    if (r > bestRank) {
++      best = candidates[i];
++      bestRank = r;
++    }
++  }
++
++  if (best == null) {
++    final rejected = <MethodAssessment>[
++      for (var i = 0; i < candidates.length; i++)
++        MethodAssessment(
++          id: candidates[i].id,
++          name: candidates[i].name,
++          origin: candidates[i].origin,
++          docFile: candidates[i].profile.docFile,
++          verdict: MethodVerdict.rejected,
++          reasons: evals[i].failures,
++          limits: const [],
++        ),
++    ];
++    return MethodSelection(
++      task: task,
++      chosen: null,
++      alternatives: rejected,
++      notes: notes,
++      explanationAr:
++          'لا يوجد أسلوب مناسب: رُفضت المرشَّحات الـ${candidates.length} '
++          'للهدف «${task.goal.labelAr}» لمخالفتها المدخلات أو المخرجات أو الحدود.',
++    );
++  }
++
++  final viableAlternatives = <MethodAssessment>[];
++  final rejectedAlternatives = <MethodAssessment>[];
++  late MethodAssessment chosen;
++  for (var i = 0; i < candidates.length; i++) {
++    final c = candidates[i];
++    if (identical(c, best)) {
++      chosen = MethodAssessment(
++        id: c.id,
++        name: c.name,
++        origin: c.origin,
++        docFile: c.profile.docFile,
++        verdict: MethodVerdict.chosen,
++        reasons: [
++          ...evals[i].passes,
++          if (viableCount > 1)
++            'الترجيح: صلح أكثر من مرشَّح؛ $selectionTieBreakRuleAr',
++        ],
++        limits: c.profile.limitsAr,
++      );
++    } else if (evals[i].viable) {
++      viableAlternatives.add(MethodAssessment(
++        id: c.id,
++        name: c.name,
++        origin: c.origin,
++        docFile: c.profile.docFile,
++        verdict: MethodVerdict.viableAlternative,
++        reasons: [
++          ...evals[i].passes,
++          'لم يُختر: ترتيبه ${_rank(c.profile, task)} مقابل $bestRank '
++              'عند الترجيح (الأقوى ضماناً، أو الأخف إن طُلب).',
++        ],
++        limits: c.profile.limitsAr,
++      ));
++    } else {
++      rejectedAlternatives.add(MethodAssessment(
++        id: c.id,
++        name: c.name,
++        origin: c.origin,
++        docFile: c.profile.docFile,
++        verdict: MethodVerdict.rejected,
++        reasons: evals[i].failures,
++        limits: const [],
++      ));
++    }
++  }
++
++  return MethodSelection(
++    task: task,
++    chosen: chosen,
++    alternatives: [...viableAlternatives, ...rejectedAlternatives],
++    notes: notes,
++    explanationAr:
++        'الأنسب للهدف «${task.goal.labelAr}»: ${chosen.name}. لم يُنفَّذ بعد.',
++  );
++}
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart	2026-11-24 12:58:14.704577413 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart	2026-11-24 12:58:14.705395991 +0000
+@@ -8,6 +8,8 @@
+ ///  * `method_directory.dart` / `method_entry.dart` — طبقة القراءة الموحَّدة
+ ///    فوق الأصلين (C22).
+ ///
++/// C24: `method_selector.dart` يضيف اختيار الأسلوب الأنسب لمهمة (بلا تنفيذ).
++///
+ /// أي كود جديد يحتاج أسلوباً يستورد هذا الملف لا الأصول مباشرة.
+ library;
+ 
+@@ -15,3 +17,4 @@
+ export '../nasiyah/nasiyah_method_suggester.dart';
+ export 'method_directory.dart';
+ export 'method_entry.dart';
++export 'method_selector.dart';
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_selector_test.dart b/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_selector_test.dart
+--- a/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_selector_test.dart	1970-01-01 00:00:00.000000000 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_selector_test.dart	2026-11-24 12:58:14.712390130 +0000
+@@ -0,0 +1,321 @@
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:idrici_ai/methods/methods.dart';
++
++// اختبارات الاختيار التلقائي للأسلوب (C24).
++// الحالة: كُتبت ولم تُشغَّل (لا Dart ولا Flutter SDK في بيئة الإعداد).
++// للتشغيل: cd android_app && flutter test test/methods/method_selector_test.dart
++
++void main() {
++  group('اختيار السلامة: SHA-256 مقابل CRC-32', () {
++    test('ملف بلا شروط ← SHA-256 (الأقوى ضماناً) وCRC-32 بديل صالح', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.verifyIntegrity,
++        availableInputs: {MethodInput.file},
++      ));
++      expect(s.hasSuitableMethod, isTrue);
++      expect(s.chosen!.id, 'builtin:sha-256 checksum');
++      final crc = s.alternatives
++          .singleWhere((a) => a.id == 'builtin:crc-32 integrity check');
++      expect(crc.verdict, MethodVerdict.viableAlternative);
++    });
++
++    test('طلب الأخف ← CRC-32', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.verifyIntegrity,
++        availableInputs: {MethodInput.bytes},
++        preferLightweight: true,
++      ));
++      expect(s.chosen!.id, 'builtin:crc-32 integrity check');
++    });
++
++    test('مخرج CRC-32 مطلوب ← SHA-256 يُرفض لأنه لا ينتجه', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.verifyIntegrity,
++        availableInputs: {MethodInput.bytes},
++        requiredOutputs: {MethodOutput.crc32Value},
++      ));
++      expect(s.chosen!.id, 'builtin:crc-32 integrity check');
++      final sha = s.alternatives
++          .singleWhere((a) => a.id == 'builtin:sha-256 checksum');
++      expect(sha.verdict, MethodVerdict.rejected);
++      expect(sha.reasons.any((r) => r.startsWith('المخرجات')), isTrue);
++    });
++
++    test('مقاومة التصادم ← CRC-32 يُرفض ويبقى SHA-256', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.verifyIntegrity,
++        availableInputs: {MethodInput.bytes},
++        needs: {MethodNeed.collisionResistance},
++        preferLightweight: true,
++      ));
++      expect(s.chosen!.id, 'builtin:sha-256 checksum');
++    });
++
++    test('مقاومة العبث ← لا أسلوب مناسب ولا اختيار مخترَع', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.verifyIntegrity,
++        availableInputs: {MethodInput.bytes},
++        needs: {MethodNeed.tamperResistance},
++      ));
++      expect(s.hasSuitableMethod, isFalse);
++      expect(s.chosen, isNull);
++      expect(s.alternatives.length, 2);
++      expect(
++        s.alternatives.every((a) => a.verdict == MethodVerdict.rejected),
++        isTrue,
++      );
++      expect(s.explanationAr, contains('لا يوجد أسلوب مناسب'));
++    });
++
++    test('بلا مدخلات متاحة ← لا أسلوب مناسب', () {
++      final s = selectMethodFor(
++        const MethodTask(goal: MethodGoal.verifyIntegrity),
++      );
++      expect(s.chosen, isNull);
++    });
++
++    test('البصمة الحتمية ← SHA-256 وحده', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.fingerprintContent,
++        availableInputs: {MethodInput.text},
++      ));
++      expect(s.chosen!.id, 'builtin:sha-256 checksum');
++      expect(s.alternatives, isEmpty);
++    });
++  });
++
++  group('أرشيف ZIP والكتابة الذرّية', () {
++    test('قراءة أرشيف ZIP ← القارئ', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.readReleaseZip,
++        availableInputs: {MethodInput.zipFile},
++        requiredOutputs: {MethodOutput.archiveEntryBytes},
++      ));
++      expect(
++        s.chosen!.id,
++        'builtin:raw deflate inflate via dart:io zlibdecoder',
++      );
++    });
++
++    test('الاستخراج إلى القرص ← لا أسلوب مناسب (القارئ لا يكتب)', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.readReleaseZip,
++        availableInputs: {MethodInput.zipFile},
++        needs: {MethodNeed.extractToDisk},
++      ));
++      expect(s.chosen, isNull);
++    });
++
++    test('حفظ حالة صغيرة نصية ← الكتابة الذرّية', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.persistSmallState,
++        availableInputs: {MethodInput.text},
++        requiredOutputs: {MethodOutput.persistedFile},
++      ));
++      expect(
++        s.chosen!.id,
++        'builtin:atomic file write (temp file then rename)',
++      );
++    });
++
++    test('بيانات كبيرة أو كتابة متكررة ← لا أسلوب مناسب', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.persistSmallState,
++        availableInputs: {MethodInput.text},
++        needs: {MethodNeed.largeOrFrequentData},
++      ));
++      expect(s.chosen, isNull);
++    });
++  });
++
++  group('عمليات مكتبة الأساليب', () {
++    test('البحث والتعلّم يحتاج الخادم', () {
++      final offline = selectMethodFor(const MethodTask(
++        goal: MethodGoal.learnMethod,
++        availableInputs: {MethodInput.methodRecord},
++      ));
++      expect(offline.chosen, isNull);
++
++      final online = selectMethodFor(const MethodTask(
++        goal: MethodGoal.learnMethod,
++        availableInputs: {
++          MethodInput.methodRecord,
++          MethodInput.serverConnection,
++        },
++      ));
++      expect(online.chosen!.id, 'library:research');
++    });
++
++    test('الشرح بلا اتصال يكفيه شرح محفوظ، والتعمّق يُرفض', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.explainMethod,
++        availableInputs: {
++          MethodInput.learnedMethodRecord,
++          MethodInput.cachedExplanation,
++        },
++      ));
++      expect(s.chosen!.id, 'library:explain');
++      final deepen =
++          s.alternatives.singleWhere((a) => a.id == 'library:deepen');
++      expect(deepen.verdict, MethodVerdict.rejected);
++    });
++
++    test('نتيجة التصحيح المطلوبة بلا إجابات ← لا أسلوب مناسب', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.examineMethod,
++        availableInputs: {
++          MethodInput.learnedMethodRecord,
++          MethodInput.serverConnection,
++        },
++        requiredOutputs: {MethodOutput.gradingResult},
++      ));
++      expect(s.chosen, isNull);
++    });
++
++    test('نتيجة التصحيح مع الامتحان والإجابات ← gradeExam', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.examineMethod,
++        availableInputs: {
++          MethodInput.learnedMethodRecord,
++          MethodInput.generatedExam,
++          MethodInput.examAnswers,
++          MethodInput.serverConnection,
++        },
++        requiredOutputs: {MethodOutput.gradingResult},
++      ));
++      expect(s.chosen!.id, 'library:exam-grade');
++    });
++
++    test('التقدّم والحذف والإضافة والمزامنة', () {
++      expect(
++        selectMethodFor(const MethodTask(
++          goal: MethodGoal.summarizeProgress,
++          availableInputs: {MethodInput.methodRecord},
++        )).chosen!.id,
++        'library:progress',
++      );
++      expect(
++        selectMethodFor(const MethodTask(
++          goal: MethodGoal.removeMethod,
++          availableInputs: {MethodInput.methodRecord},
++        )).chosen!.id,
++        'library:delete',
++      );
++      expect(
++        selectMethodFor(const MethodTask(
++          goal: MethodGoal.registerMethod,
++          availableInputs: {MethodInput.methodName},
++        )).chosen!.id,
++        'library:add-name',
++      );
++      expect(
++        selectMethodFor(const MethodTask(
++          goal: MethodGoal.syncMethods,
++          availableInputs: {
++            MethodInput.methodRegistry,
++            MethodInput.serverConnection,
++          },
++        )).chosen!.id,
++        'library:sync-when-online',
++      );
++    });
++  });
++
++  group('عدم اختراع الاختيار وعدم التنفيذ', () {
++    test('هدف غير موثَّق ← لا أسلوب مناسب بلا بدائل', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.other,
++        availableInputs: {MethodInput.bytes},
++      ));
++      expect(s.chosen, isNull);
++      expect(s.alternatives, isEmpty);
++      expect(s.notes.any((n) => n.contains('لم يُخترع اختيار')), isTrue);
++    });
++
++    test('أسلوب منفَّذ غير مسجَّل في السجل لا يُختار', () {
++      final s = selectMethodFor(
++        const MethodTask(
++          goal: MethodGoal.verifyIntegrity,
++          availableInputs: {MethodInput.bytes},
++        ),
++        builtInMethods: const <RegisteredMethod>[],
++      );
++      expect(s.chosen, isNull);
++      expect(s.notes.any((n) => n.contains('غير مسجَّل')), isTrue);
++    });
++
++    test('الاختيار لا ينفّذ: executed=false والنتيجة قابلة للتسلسل', () {
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.verifyIntegrity,
++        availableInputs: {MethodInput.file},
++        description: 'بصمة ملف نسخة احتياطية',
++      ));
++      expect(s.executed, isFalse);
++      final json = jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>;
++      expect(json['executed'], false);
++      expect(json['has_suitable_method'], true);
++      expect(s.summaryAr(), contains('SHA-256'));
++    });
++
++    test('الاقتراحات غير المنفَّذة لا تُختار أبداً', () {
++      final suggestedIds = {
++        for (final e in MethodDirectory().suggested()) e.id,
++      };
++      for (final goal in MethodGoal.values) {
++        final s = selectMethodFor(MethodTask(
++          goal: goal,
++          availableInputs: MethodInput.values.toSet(),
++        ));
++        expect(suggestedIds.contains(s.chosen?.id), isFalse);
++      }
++    });
++  });
++
++  group('اتساق الجدول مع المشروع', () {
++    test('كل أسلوب منفَّذ في الجدول موجود في السجل وله ملف توثيق', () {
++      final registered = {
++        for (final m in builtInRegisteredMethods) normalizeMethodName(m.name),
++      };
++      for (final p in methodSelectorProfiles) {
++        final name = p.registeredName;
++        if (name != null) {
++          expect(registered.contains(normalizeMethodName(name)), isTrue,
++              reason: name);
++        }
++        expect(File('lib/methods/docs/${p.docFile}').existsSync(), isTrue,
++            reason: p.docFile);
++      }
++    });
++
++    test('كل أسلوب منفَّذ في السجل له ملف تعريف في الجدول', () {
++      final profiled = {
++        for (final p in methodSelectorProfiles)
++          if (p.registeredName != null) normalizeMethodName(p.registeredName!),
++      };
++      for (final m in builtInRegisteredMethods) {
++        expect(profiled.contains(normalizeMethodName(m.name)), isTrue,
++            reason: m.name);
++      }
++    });
++
++    test('معرّف المنفَّذ المختار هو معرّف MethodEntry نفسه', () {
++      final ids = {for (final e in MethodDirectory().builtIn()) e.id};
++      final s = selectMethodFor(const MethodTask(
++        goal: MethodGoal.verifyIntegrity,
++        availableInputs: {MethodInput.file},
++      ));
++      expect(ids.contains(s.chosen!.id), isTrue);
++    });
++
++    test('معرّفات عمليات المكتبة فريدة', () {
++      final ids = [
++        for (final p in methodSelectorProfiles)
++          if (p.libraryId != null) p.libraryId!,
++      ];
++      expect(ids.toSet().length, ids.length);
++    });
++  });
++}
+diff -uN -r a/nasiyah_workspaces/c12-zip-reader/workspace.json b/nasiyah_workspaces/c12-zip-reader/workspace.json
+--- a/nasiyah_workspaces/c12-zip-reader/workspace.json	2026-11-24 12:58:14.699459150 +0000
++++ b/nasiyah_workspaces/c12-zip-reader/workspace.json	2026-11-24 12:58:14.700409204 +0000
+@@ -604,7 +604,7 @@
+     "android_app/lib/methods/docs/README.md": "2d9a23723d1aad34a7fccd93e58336c27f5612aa89e03dda54180a98fb3647f9",
+     "android_app/lib/methods/method_directory.dart": "441ecbcf264b6d38263695e6be83f1416458870762e244d0b07fc9e27617b8b4",
+     "android_app/lib/methods/method_entry.dart": "e9594356c68b371de3a0ae3a096d50442c41c2f9e6e50ef468292fc19ef51c67",
+-    "android_app/lib/methods/methods.dart": "9cd8d7ea631e39973e5643b2057edae60800a1cd0ffe502b92bc73cce2fd7814",
++    "android_app/lib/methods/methods.dart": "efcd1c27b75cc351c444e51f831a86005daa768d1ca1c8541ed7cef2094fb1f7",
+     "android_app/lib/nasiyah/CYCLE_REPORT_C14.json": "f5a86fbb1dcdecc52942ea68b16a3211264c62dc96c9526304af5ea43696ac22",
+     "android_app/lib/nasiyah/CYCLE_REPORT_C14.md": "b84a8e2922a664dced9356c091d38264d0d13eaa3b3ccd75b924b003c9029d61",
+     "android_app/lib/nasiyah/PACKAGE_C15.json": "c595f2ec0790c397fabc6caf724b12f0d3864ed6f3479afe3c2226f27926d103",
+@@ -941,6 +941,8 @@
+     "tools/run_all_brain_checks.py": "9252a4ee79c37c5c91b67b7630995feb878900d607ecb6c7cdf2ef0cfb363ef2",
+     "tools/summarize_flutter_results.py": "41f8338ad28d8c1df591ffebe67bd88146ef430b90b9d17dbc465ace8f17e8ed",
+     "tools/validate_flutter_local.sh": "078de0e741fafed9d917095ce833a3be7f8d88ddbcca86280f089f67fee20a9f",
+-    "tools/verify_apk.py": "f8f225108dcb1b57d442d0866dee24dd7fbe6fadecdd43cf5061f1a532386c8f"
++    "tools/verify_apk.py": "f8f225108dcb1b57d442d0866dee24dd7fbe6fadecdd43cf5061f1a532386c8f",
++    "android_app/lib/methods/method_selector.dart": "acef045e11e18e3e2fd7fbc98b3f2323532bec665cd0700d839cfd1208cd29b4",
++    "android_app/test/methods/method_selector_test.dart": "d09efbc4ce3ee4ad07793ad9c72131a8a0046bda70bb328ddde085608751b936"
+   }
+ }

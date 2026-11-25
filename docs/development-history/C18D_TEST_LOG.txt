@@ -1,0 +1,3 @@
+PASS [MODEL ONLY] C18C_tools/analysis_model_check.py — 33/33
+BLOCKED [FLUTTER] flutter test test/nasiyah/nasiyah_attempt_analysis_test.dart — flutter command not found
+NO CODE CHANGES — existing Dart test file already includes success, failure, insufficient-data, and evidence-link scenarios.

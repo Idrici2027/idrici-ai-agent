@@ -1,0 +1,84 @@
+== C17 attempt-log tests (2026-11-24T10:39:43Z)
+-- 1 c17_tests.py (REAL on the project files, MODEL on the Python port of the Dart log)
+PASS [REAL] stable: stable tree == original C11.zip (file set + SHA-256) 443 files
+PASS [REAL] stable: stable tree == workspace baseline 
+PASS [REAL] workspace: workspace files == recorded current hashes in workspace.json (nothing unrecorded) 
+PASS [REAL] scope: C17 adds exactly the two declared files to the workspace and removes nothing ['android_app/lib/nasiyah/nasiyah_attempt_log.dart', 'android_app/test/nasiyah/nasiyah_attempt_log_test.dart']
+PASS [REAL] scope: no file that existed in C16 was modified (every existing source file is byte-identical) 451 existing files compared; modified=[]
+PASS [REAL] scope: stable tree files are byte-identical to those in C16.zip 
+PASS [REAL] scope: earlier-cycle records/tools at the top level are unchanged (only their own C16 package manifest/log are superseded) changed=[]
+PASS [REAL] scope: only the one workspace.json record changed outside the two new files, and only by adding those two hashes 
+PASS [REAL] source: log imports only dart:convert, dart:io, crypto, path_provider (no sqlite3, no http, no new dependency) ['dart:convert', 'dart:io', 'package:crypto/crypto.dart', 'package:path_provider/path_provider.dart']
+PASS [REAL] source: pubspec.yaml declares crypto and path_provider already (no dependency was added) 
+PASS [REAL] source: no delete / overwrite API on the log: no .delete(, deleteSync, truncate, and rename only for the .tmp -> final step rename calls=2
+PASS [REAL] source: no network, no process execution in the log 
+PASS [REAL] source: log folder is a sibling of nasiyah_workspaces and is not inside it 
+PASS [REAL] source: entry fingerprint formula in Dart equals the Python model (prev\nseq\nbody) 
+PASS [REAL] source: enum names written by Dart equal the ones the Python model validates 
+PASS [REAL] source: Dart test file declares its tests (count recorded, not executed) 34 test() cases in 5 groups
+PASS [REAL] source: tools/check_dart_static.py on the workspace (imports resolve, brackets balanced; NOT a compiler) checked 202 Dart files; 0 problem(s)
+PASS [REAL] source: brackets/parentheses balanced in both new Dart files (own count, strings and comments stripped) 
+PASS [REAL] source: the fixture embedded in the Dart test verifies under the independent Python verifier (7 entries, states success/failure/inProgress) []
+PASS [REAL] regression: C14 cycle_report selftest still passes (tools untouched) exit=0, 6 PASS lines, 0 FAIL lines
+PASS [REAL] regression: C15 package_workspace selftest still passes (tools untouched) exit=0, 14 PASS lines, 0 FAIL lines
+PASS [REAL] regression: C14 report generator on this tree: stable == baseline, workspace == recorded; verdict unchanged (NEEDS_REVIEW: Dart tests still not run) verdict: NEEDS_REVIEW
+PASS [REAL] rollback: C17_CHANGES.patch applies to the stable tree and equals the two new workspace files 
+PASS [REAL] rollback: reverse patch restores the tree byte-for-byte 
+PASS [MODEL] save/retrieve: a started attempt survives reopening and is inProgress, never success 
+PASS [MODEL] save/retrieve: a finished attempt round-trips files, tests, outcome and dates ok
+PASS [MODEL] save/retrieve: failure and stopped keep their reasons and failed tests 
+PASS [MODEL] save/retrieve: links to the report and the ZIP persist; link_file records the real SHA-256 
+PASS [MODEL] save/retrieve: link_file refuses a missing file 
+PASS [MODEL] save/retrieve: a note is appended; the original record and its entry file are unchanged 
+PASS [MODEL] save/retrieve: attempts come back in numeric order; an unknown number is notFound 
+PASS [MODEL] save/retrieve: an empty log reads as an empty list and verifies 
+PASS [MODEL] continuity: numbering continues after reopening (4 after 3) and the earlier states are intact 
+PASS [MODEL] continuity: earlier entries stay byte-identical when later ones are appended (9 entries) 
+PASS [MODEL] continuity: an attempt that never finished is closed as stopped (with a reason), never as success; a second call closes nothing 
+PASS [MODEL] continuity: a crash between the entry and the head pointer keeps the entry, verifies (stale head) and heals on the next append 
+PASS [MODEL] continuity: a missing head pointer is rebuilt on the next append 
+PASS [MODEL] continuity: leftover .tmp files from an interrupted write are ignored 
+PASS [MODEL] honest: success is refused with no tests, with a failed test, and with a test that was not run; the attempt stays inProgress ['successRejected', 'successRejected', 'successRejected']
+PASS [MODEL] honest: failure needs a reason, stopped needs a reason, success carries none, unknown outcome refused ['invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput']
+PASS [MODEL] honest: the result is recorded once: a later change is refused and the first result stays 
+PASS [MODEL] honest: unknown attempts, blank goal and blank reason are refused and nothing is written ['notFound', 'notFound', 'notFound', 'invalidInput', 'invalidInput']
+PASS [MODEL] honest: unsafe link paths, malformed SHA-256, unknown link kinds and unsafe changed-file paths are refused ['invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput', 'invalidInput']
+PASS [MODEL] honest: an unexecuted (only started) attempt is never counted as a success anywhere in the log 
+PASS [MODEL] tamper: editing the text of an entry is detected and the log refuses reads and appends without touching anything Entry 000001.json: fingerprint mismatch (the entry was changed)
+PASS [MODEL] tamper: turning a recorded failure into a success is detected Entry 000004.json: fingerprint mismatch (the entry was changed)
+PASS [MODEL] tamper: rewriting an entry together with its own new fingerprint still breaks the chain Entry 000002.json: does not follow the previous entry
+PASS [MODEL] tamper: a forged, fully re-chained "success" with a failed test is refused by the rules on replay Entry 000002.json: invalid record: Cannot record success: test "flutter test" failed.
+PASS [MODEL] tamper: a re-chained entry that skips an attempt number is refused Entry 000002.json: invalid record: Attempt numbers must be consecutive: expected 2.
+PASS [MODEL] tamper: changing only the prev field of an entry is detected Entry 000002.json: does not follow the previous entry
+PASS [MODEL] tamper: deleting an entry in the middle is detected Entry sequence is broken: expected 000003.json but found 000004.json.
+PASS [MODEL] tamper: deleting the last entry is detected as truncation (head pointer ahead) The log was truncated: the head points to entry 5 but only 4 exist.
+PASS [MODEL] tamper: swapping two entries is detected Entry 000002.json: sequence number does not match its file
+PASS [MODEL] tamper: an unexpected file inside the log is refused Unexpected item in the log: notes.txt
+PASS [MODEL] tamper: an unreadable entry is refused Entry 000005.json: unreadable (Expecting value: line 1 column 1 (char 0))
+PASS [MODEL] tamper: (precondition) removing the stray file made the log valid again 
+PASS [MODEL] tamper: a head pointer that disagrees with the chain is refused The head pointer does not match entry 3.
+PASS [MODEL] compat: the fixture log (the one the Dart test embeds) reads back with goal, step, links, failure reason and test status 
+PASS [MODEL] isolation: the log writes only inside nasiyah_attempt_log and never creates nasiyah_workspaces 
+PASS [MODEL] save/retrieve: Arabic goal, reason and failure reason round-trip exactly and the chain still verifies 
+FAIL [NOT-RUN] dart: cd android_app && flutter test test/nasiyah/nasiyah_attempt_log_test.dart no Dart/Flutter SDK in this environment; 34 Dart tests written, none executed
+SUMMARY {"real_passed": 24, "real_total": 24, "model_passed": 36, "model_total": 36, "dart_tests": "NOT RUN", "dart_tests_written": 34}
+
+-- 2 mutation_check.py (the tests must reject deliberately broken copies of the model)
+PASS mutant rejected by the tests: success allowed with a failed test
+PASS mutant rejected by the tests: success allowed with a test that was not run
+PASS mutant rejected by the tests: success allowed with no tests
+PASS mutant rejected by the tests: a result can be recorded twice
+PASS mutant rejected by the tests: entry fingerprint not checked
+PASS mutant rejected by the tests: chain link (prev) not checked
+PASS mutant rejected by the tests: head pointer not compared with the chain
+PASS mutant rejected by the tests: failure without a reason accepted
+PASS mutant rejected by the tests: unsafe link path accepted
+PASS mutant rejected by the tests: attempt numbers may skip
+mutants: 10 undetected: 0
+mutation exit=0
+
+-- 3 static dart check on the workspace (not a compiler)
+checked 202 Dart files; 0 problem(s)
+NOTE: static only - not a compile, not a test run.
+
+NOTE: the 34 Dart tests written were NOT RUN (no Dart/Flutter SDK). Run: cd android_app && flutter test test/nasiyah/nasiyah_attempt_log_test.dart
