@@ -1,0 +1,361 @@
+{
+  "inventory_version": 1,
+  "summary": {
+    "existing": 11,
+    "missing_or_incomplete": 5,
+    "weaknesses": 9
+  },
+  "existing": [
+    {
+      "id": "sun-ui",
+      "kind": "capability",
+      "title": "Sun icon wired into the brain panel",
+      "status": "present",
+      "severity": "high",
+      "impact": "Entry point of the Nasiyah.",
+      "matched": [
+        "class NasiyahSunButton",
+        "NasiyahSunButton\\(\\)",
+        "nasiyahLoadPreviousLabel"
+      ],
+      "unmatched": [],
+      "files_scanned": 2
+    },
+    {
+      "id": "stable-release-lookup",
+      "kind": "capability",
+      "title": "Finds the latest published stable GitHub release (rejects draft/prerelease)",
+      "status": "present",
+      "severity": "high",
+      "impact": "Load-previous-code source.",
+      "matched": [
+        "pickStableRelease",
+        "'draft'",
+        "'prerelease'",
+        "zipball_url"
+      ],
+      "unmatched": [],
+      "files_scanned": 1
+    },
+    {
+      "id": "download-progress",
+      "kind": "capability",
+      "title": "Streams the download with progress",
+      "status": "present",
+      "severity": "medium",
+      "impact": "User feedback during download.",
+      "matched": [
+        "resp\\.stream",
+        "onProgress",
+        "LinearProgressIndicator"
+      ],
+      "unmatched": [],
+      "files_scanned": 2
+    },
+    {
+      "id": "zip-validation",
+      "kind": "capability",
+      "title": "Validates ZIP structure before success",
+      "status": "present",
+      "severity": "high",
+      "impact": "Prevents saving a corrupt file.",
+      "matched": [
+        "isValidZipFile",
+        "0x05",
+        "0x01"
+      ],
+      "unmatched": [],
+      "files_scanned": 1
+    },
+    {
+      "id": "saf-folder-pick",
+      "kind": "capability",
+      "title": "SAF folder selection (Dart)",
+      "status": "present",
+      "severity": "high",
+      "impact": "User chooses where the file is saved.",
+      "matched": [
+        "selectFolder",
+        "pickFolder"
+      ],
+      "unmatched": [],
+      "files_scanned": 1
+    },
+    {
+      "id": "saf-write-dart",
+      "kind": "capability",
+      "title": "SAF file write method (Dart side)",
+      "status": "present",
+      "severity": "high",
+      "impact": "Saving the ZIP.",
+      "matched": [
+        "Future<SafWriteResult> writeFile",
+        "'writeFile'"
+      ],
+      "unmatched": [],
+      "files_scanned": 1
+    },
+    {
+      "id": "saf-write-native",
+      "kind": "capability",
+      "title": "SAF file write method (Kotlin side)",
+      "status": "present",
+      "severity": "high",
+      "impact": "Saving the ZIP on a real device.",
+      "matched": [
+        "\"writeFile\"",
+        "createDocument",
+        "openOutputStream"
+      ],
+      "unmatched": [],
+      "files_scanned": 2
+    },
+    {
+      "id": "nasiyah-tests",
+      "kind": "capability",
+      "title": "Nasiyah widget and download tests exist",
+      "status": "present",
+      "severity": "medium",
+      "impact": "Regression safety.",
+      "matched": [
+        "testWidgets",
+        "MockClient",
+        "pickStableRelease"
+      ],
+      "unmatched": [],
+      "files_scanned": 2
+    },
+    {
+      "id": "brain-stores",
+      "kind": "capability",
+      "title": "Local brain stores: memory, knowledge, experience, skill",
+      "status": "present",
+      "severity": "low",
+      "impact": "What the Nasiyah can read when reasoning about the code.",
+      "matched": [
+        "class BrainMemory",
+        "class BrainKnowledge",
+        "class BrainExperience",
+        "class BrainSkill"
+      ],
+      "unmatched": [],
+      "files_scanned": 59
+    },
+    {
+      "id": "local-backup",
+      "kind": "capability",
+      "title": "Local backup engine",
+      "status": "present",
+      "severity": "low",
+      "impact": "Protects brain data before any update.",
+      "matched": [
+        "class BackupEngine",
+        "class LocalBackup"
+      ],
+      "unmatched": [],
+      "files_scanned": 47
+    },
+    {
+      "id": "backend-github-tool",
+      "kind": "capability",
+      "title": "Backend GitHub integration (token-based)",
+      "status": "present",
+      "severity": "low",
+      "impact": "Exists on the server; the app's Nasiyah does not use it.",
+      "matched": [
+        "GITHUB_TOKEN",
+        "api\\.github\\.com"
+      ],
+      "unmatched": [],
+      "files_scanned": 1
+    }
+  ],
+  "missing_or_incomplete": [
+    {
+      "id": "update-action",
+      "kind": "capability",
+      "title": "«حدّثني لهذا الكود» performs an update",
+      "status": "placeholder",
+      "severity": "high",
+      "impact": "Half of the Nasiyah's purpose is only a notice.",
+      "matched": [
+        "NasiyahAction\\.update"
+      ],
+      "unmatched": [],
+      "files_scanned": 1
+    },
+    {
+      "id": "zip-extract-deflate",
+      "kind": "capability",
+      "title": "Can read/extract deflate-compressed ZIPs (GitHub zipballs)",
+      "status": "missing",
+      "severity": "high",
+      "impact": "The only ZIP reader (StoredZipReader) accepts STORED entries only, so it cannot open a GitHub zipball.",
+      "matched": [],
+      "unmatched": [
+        "ZLibDecoder|ZLibCodec|package:archive"
+      ],
+      "files_scanned": 121
+    },
+    {
+      "id": "installed-version",
+      "kind": "capability",
+      "title": "App knows its own installed version/source identity",
+      "status": "missing",
+      "severity": "high",
+      "impact": "Without it, no comparison between current code and a release is possible (version is hardcoded in backup_engine).",
+      "matched": [],
+      "unmatched": [
+        "package_info_plus|PackageInfo\\.fromPlatform"
+      ],
+      "files_scanned": 122
+    },
+    {
+      "id": "apply-update",
+      "kind": "capability",
+      "title": "Path to apply an update (APK asset + install permission)",
+      "status": "partial",
+      "severity": "high",
+      "impact": "Installed app code cannot change without an installable APK and permission.",
+      "matched": [
+        "\\.apk"
+      ],
+      "unmatched": [
+        "REQUEST_INSTALL_PACKAGES"
+      ],
+      "files_scanned": 3
+    },
+    {
+      "id": "release-publishing",
+      "kind": "capability",
+      "title": "Repository workflow publishes GitHub Releases",
+      "status": "missing",
+      "severity": "high",
+      "impact": "If nothing creates releases, load-previous-code will report 'no stable release'.",
+      "matched": [],
+      "unmatched": [
+        "softprops/action-gh-release|gh release create|actions/create-release"
+      ],
+      "files_scanned": 5
+    }
+  ],
+  "weaknesses": [
+    {
+      "id": "sg-checksum",
+      "kind": "safeguard",
+      "title": "Checksum/signature verification of the downloaded release",
+      "status": "missing",
+      "severity": "medium",
+      "impact": "ZIP structure is checked but not authenticity.",
+      "matched": [],
+      "unmatched": [
+        "sha256"
+      ],
+      "files_scanned": 2
+    },
+    {
+      "id": "sg-github-errors",
+      "kind": "safeguard",
+      "title": "Handles GitHub rate limit / auth (403, 429, token)",
+      "status": "missing",
+      "severity": "medium",
+      "impact": "Unauthenticated API allows ~60 requests/hour; a private repo would look like 'no release' or a generic failure.",
+      "matched": [],
+      "unmatched": [
+        "statusCode == 403|statusCode == 429|X-RateLimit|Authorization"
+      ],
+      "files_scanned": 1
+    },
+    {
+      "id": "sg-free-space",
+      "kind": "safeguard",
+      "title": "Checks free space before download",
+      "status": "missing",
+      "severity": "low",
+      "impact": "Large downloads may fail late.",
+      "matched": [],
+      "unmatched": [
+        "freeSpace|getFreeSpace|diskSpace"
+      ],
+      "files_scanned": 2
+    },
+    {
+      "id": "sg-cancel",
+      "kind": "safeguard",
+      "title": "User can cancel a running download",
+      "status": "missing",
+      "severity": "medium",
+      "impact": "The progress dialog is non-dismissable with no cancel button.",
+      "matched": [],
+      "unmatched": [
+        "onCancel|CancelToken|abort\\("
+      ],
+      "files_scanned": 2
+    },
+    {
+      "id": "sg-stream-timeout",
+      "kind": "safeguard",
+      "title": "Idle timeout on the download stream",
+      "status": "missing",
+      "severity": "medium",
+      "impact": "Only the initial response has a timeout; a stalled stream can hang the dialog forever.",
+      "matched": [],
+      "unmatched": [
+        "resp\\.stream\\.timeout"
+      ],
+      "files_scanned": 1
+    },
+    {
+      "id": "sg-temp-dir",
+      "kind": "safeguard",
+      "title": "Temp file in an app-private directory (path_provider)",
+      "status": "missing",
+      "severity": "medium",
+      "impact": "Default is Directory.systemTemp; whether it is writable on Android devices is unverified.",
+      "matched": [],
+      "unmatched": [
+        "getTemporaryDirectory"
+      ],
+      "files_scanned": 1
+    },
+    {
+      "id": "sg-native-writer-test",
+      "kind": "safeguard",
+      "title": "JVM test for the Kotlin SafFileWriter",
+      "status": "missing",
+      "severity": "medium",
+      "impact": "New native code has no test and was never compiled.",
+      "matched": [],
+      "unmatched": [
+        "SafFileWriter"
+      ],
+      "files_scanned": 4
+    },
+    {
+      "id": "sg-native-contract-doc",
+      "kind": "safeguard",
+      "title": "writeFile documented in the native channel contract",
+      "status": "missing",
+      "severity": "low",
+      "impact": "Contract says channel v1 has five methods; Dart/Kotlin now use a sixth without a version bump.",
+      "matched": [],
+      "unmatched": [
+        "writeFile"
+      ],
+      "files_scanned": 1
+    },
+    {
+      "id": "sg-ci-nasiyah-tests",
+      "kind": "safeguard",
+      "title": "CI runs test/nasiyah",
+      "status": "missing",
+      "severity": "medium",
+      "impact": "C7/C8 tests are not executed by the validation workflow (only backup, brain, saf).",
+      "matched": [],
+      "unmatched": [
+        "flutter test test/nasiyah"
+      ],
+      "files_scanned": 1
+    }
+  ]
+}
