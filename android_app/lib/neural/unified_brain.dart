@@ -72,7 +72,7 @@ typedef BrainResponder = Future<String> Function(BrainRequestEnvelope envelope);
 
 class BrainResponse {
   const BrainResponse({required this.text, required this.verification,
-    required this.envelope, this.toolResults, this.toolVerifications, this.remoteUsed = false});
+    required this.envelope, this.toolResults = const [], this.toolVerifications = const [], this.remoteUsed = false});
   final String text;
   final VerificationResult verification;
   final BrainRequestEnvelope envelope;
