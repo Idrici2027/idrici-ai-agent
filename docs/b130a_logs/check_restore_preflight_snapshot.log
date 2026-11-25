@@ -1,0 +1,184 @@
+PASS snapshot root is its own directory, distinct from brain / brain_backups / brain_restore_staging
+PASS constant transaction prefix and file names
+PASS minimum SQLite for VACUUM INTO is 3.27.0
+PASS id pattern identical to the staging workflow's
+PASS id pattern rejects '../x'
+PASS id pattern rejects 'a/b'
+PASS id pattern rejects ''
+PASS id pattern rejects 'a\\b'
+PASS id pattern rejects '..'
+PASS id pattern rejects 'a b'
+PASS id pattern rejects 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+PASS id pattern rejects 'a\x00b'
+PASS id pattern rejects 'txn-../x'
+PASS Dart declares 17 snapshot codes
+PASS Dart declares 12 preflight codes
+PASS transcribed metadata keys == Dart metadata keys
+PASS snapshot uses the 3C1 statement BackupSql.snapshot (VACUUM INTO ?) exactly once
+PASS no raw copy of any database file, no byte writes of database content
+PASS snapshot engine never changes live settings: no checkpoint, journal-mode change, ATTACH or write SQL
+PASS live connection is never closed or reopened
+PASS the only sqlite3.open is the read-only verification of the snapshot file
+PASS only deletes: the failed call's own transaction directory and a temp metadata file (no API deletes a valid snapshot)
+PASS no public delete/cleanup API for snapshots
+PASS no activation, replacement, connection switch or rollback in the snapshot engine
+PASS no logging in either file
+PASS preflight only READS BrainStorage (no close/reopen/initialize); snapshot engine imports only BrainDatabase
+PASS preflight opens no database, executes no SQL and writes/deletes/renames/creates nothing
+PASS preflight re-verifies from disk through inspectSession and requires the record too
+PASS preflight result and snapshot always report activated == false
+PASS snapshot: import '../brain/brain_database.dart' resolves
+PASS snapshot: import '../brain/brain_storage_location.dart' resolves
+PASS snapshot: import 'backup_destination.dart' resolves
+PASS snapshot: import 'backup_sql.dart' resolves
+PASS snapshot: import 'backup_staging.dart' resolves
+PASS snapshot: import 'backup_validator.dart' resolves
+PASS snapshot: braces, parentheses and brackets balanced
+PASS preflight: import '../brain/brain_database.dart' resolves
+PASS preflight: import '../brain/brain_storage.dart' resolves
+PASS preflight: import 'backup_live_snapshot.dart' resolves
+PASS preflight: import 'backup_staged_relationships.dart' resolves
+PASS preflight: import 'backup_staging.dart' resolves
+PASS preflight: import 'backup_staging_workflow.dart' resolves
+PASS preflight: import 'backup_validator.dart' resolves
+PASS preflight: braces, parentheses and brackets balanced
+PASS Dart test file backup_live_snapshot_test.dart declares 23 tests (written, not executed)
+PASS Dart test file backup_restore_preflight_test.dart declares 20 tests (written, not executed)
+PASS fixture: 5 committed rows exist ONLY in the -wal file (main file does not hold them)
+PASS snapshot succeeds (None)
+PASS snapshot lives in <root>/txn-<id>/
+PASS transaction directory holds exactly the snapshot and its record (no .partial, no temp, no -wal/-shm)
+PASS WAL CONSISTENCY: the snapshot contains the committed rows that existed only in the -wal file
+PASS snapshot passes PRAGMA integrity_check
+PASS schema version preserved (user_version == live == recorded)
+PASS schema preserved: every table/index definition identical to the live database
+PASS snapshot foreign_key_check clean
+PASS snapshot is a single-file rollback-journal database (needs no -wal/-shm)
+PASS recorded size and SHA-256 equal the real file's
+PASS metadata: size, SHA-256, schema, verified, activated=false, staging session id
+PASS metadata holds no record content or ids
+PASS LIVE UNCHANGED: main file and -wal identical (bytes, mtime, size) after the snapshot
+PASS live directory listing and rows unchanged; no snapshot file in the live directory
+PASS live connection still open; active database path NOT switched
+PASS live database still accepts writes after the snapshot (operational)
+PASS independently readable: a copy opened from another location has the same rows
+PASS INDEPENDENT: after the live rows are deleted and the WAL checkpointed, the snapshot is byte-identical and still holds the old rows
+PASS snapshot verifies and reads with the live database CLOSED
+PASS retained snapshot is found and listed (survives a new engine instance)
+PASS a fresh engine instance (app restart) finds the same snapshot
+PASS 4 snapshots: 4 distinct transaction directories
+PASS every snapshot keeps its own file and checksum; none overwritten by a later one
+PASS a later snapshot differs from an earlier one and never alters it
+PASS directory collision with another transaction is refused (transactionCollision) and NOT cleaned
+PASS the other transaction's snapshot is untouched and still valid
+PASS directory outside the root refused and never deleted
+PASS directory without the txn- prefix refused and never deleted
+PASS a symbolic link as transaction directory refused; its target untouched
+PASS root equal to the live directory: refused (unsafeSnapshotLocation)
+PASS root inside the live directory: refused (unsafeSnapshotLocation)
+PASS root containing the live directory: refused (unsafeSnapshotLocation)
+PASS root inside the staging root: refused (unsafeSnapshotLocation)
+PASS root equal to the staging root: refused (unsafeSnapshotLocation)
+PASS refused roots created nothing and changed nothing
+PASS root that is a symbolic link INTO the live directory refused (symlink-escape check), live untouched
+PASS live database not in the expected live directory: refused
+PASS in-memory live database: refused, nothing created
+PASS closed live database: refused
+PASS invalid staging session id '../etc': refused, nothing created
+PASS invalid staging session id 'a/b': refused, nothing created
+PASS invalid staging session id '': refused, nothing created
+PASS invalid staging session id 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx': refused, nothing created
+PASS invalid staging session id '..': refused, nothing created
+PASS invalid staging session id 'a b': refused, nothing created
+PASS live directory unchanged by every refusal
+PASS open transaction on the live connection: liveDatabaseBusy, failed directory removed (liveDatabaseBusy)
+PASS after a failure only the earlier VALID snapshot remains
+PASS SQLite 3.26 refused before anything is written
+PASS SQLite 3.27.0 and 4.0.0 accepted
+PASS corrupted snapshot rejected by verification (snapshotUnreadable) and its directory removed
+PASS schema version mismatch rejected (snapshotSchemaMismatch)
+PASS missing required table rejected (snapshotSchemaMismatch)
+PASS a WAL-flagged (non-standalone) snapshot is rejected (snapshotIntegrityFailed)
+PASS garbage file rejected (snapshotIntegrityFailed)
+PASS metadata write failure: reported, directory removed
+PASS every failure above left the earlier valid snapshot intact and verifiable
+PASS no .partial file left in any retained transaction
+PASS staging cleanup never touches retained snapshots (separate root)
+PASS all retained snapshots still verify
+PASS find: malformed / unknown ids return null
+PASS list ignores junk directories, stray files and directories without a record; oldest first
+PASS valid snapshot verifies
+PASS a record pointing at another transaction's file is refused
+PASS a record whose directory is outside the root is refused
+PASS a traversal transaction id is refused
+PASS one flipped byte: snapshotModified
+PASS truncated file: snapshotModified; no longer listed
+PASS restored file verifies again
+PASS missing file: snapshotNotFound
+PASS snapshot replaced by a symbolic link: refused, never followed
+PASS tampered record (verified=false) is not accepted
+PASS tampered record (activated=true) is not accepted
+PASS tampered record (other transaction id) is not accepted
+PASS tampered record (bad sha) is not accepted
+PASS tampered record (other file name) is not accepted
+PASS tampered record (unsafe session id) is not accepted
+PASS tampered record (integrity not ok) is not accepted
+PASS unparseable record is not accepted
+PASS restored record accepted
+PASS find/list/verify never modify a snapshot
+PASS valid staging session: preflight READY (None)
+PASS ready result: freshly verified, record says success, staged reference present
+PASS ready result: schema version, SHA-256 and size equal the real staged file
+PASS active database identified by its existing path
+PASS preflight changed nothing in the staged session (bytes, mtimes, listing)
+PASS preflight created no files or directories anywhere
+PASS live database untouched, still open; active path NOT switched
+PASS live directory files identical after the preflight
+PASS preflight is repeatable (read-only)
+PASS invalid session id '../etc/passwd': rejected with invalidSessionId
+PASS invalid session id 'a/b': rejected with invalidSessionId
+PASS invalid session id '': rejected with invalidSessionId
+PASS invalid session id 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx': rejected with invalidSessionId
+PASS invalid session id '..': rejected with invalidSessionId
+PASS invalid session id 'a b': rejected with invalidSessionId
+PASS invalid session id 'a\\b': rejected with invalidSessionId
+PASS invalid session id 'staged-3heuj9j2/../x': rejected with invalidSessionId
+PASS missing staging session: sessionNotFound
+PASS rejections created nothing
+PASS failed staging (invalid backup) yields no session id
+PASS no session can be preflighted after a failed staging
+PASS corrupted staged database (one byte): rejected (stagedVerificationFailed)
+PASS ...although staging-result.json still claims success (the record is NOT trusted)
+PASS truncated staged database: rejected (sessionNotFound)
+PASS staged file replaced by garbage: rejected (sessionNotFound)
+PASS staged database file missing: rejected (session no longer listed)
+PASS forged session: record says success, metadata matches the file, session is listed
+PASS dangling relationship found by FRESH verification: rejected (stagedVerificationFailed, ['orphanedRelationships', 'foreignKeyCheckFailed'])
+PASS record says success=false (database itself fine): rejected
+PASS no staging-result.json: rejected (a verified database alone is not enough)
+PASS unparseable staging-result.json: rejected
+PASS success recorded as a string, not a boolean: rejected
+PASS session directory replaced by a symbolic link: rejected (sessionNotFound)
+PASS staged database replaced by a symbolic link: rejected (unsafeSessionLocation)
+PASS storage not initialized: activeDatabaseUnavailable
+PASS storage.database throws (closed): activeDatabaseUnavailable
+PASS connection path differs from the storage path: activeDatabaseUnavailable
+PASS in-memory / missing active database: activeDatabaseUnavailable
+PASS closed live connection: activeDatabaseUnavailable
+PASS active database inside the staging area: activeDatabaseUnsafe
+PASS after rejections a good storage still passes (no state kept between runs)
+PASS preflight READY then snapshot bound to the same staging session id
+PASS the staged session is still retained and unchanged after preflight + snapshot
+PASS nothing was activated, replaced or switched
+PASS baseline (real mechanism) passes the WAL-consistency scenario
+PASS evidence: a raw copy of the main file really LACKS the 5 WAL-only rows (why it is forbidden)
+PASS MUTANT raw file copy of the live main file: DETECTED (a copy of the main file lacks the WAL-only rows / is not a standalone file)
+PASS MUTANT no integrity_check: DETECTED (real engine rejects page damage [snapshotUnreadable], mutant accepts it)
+PASS MUTANT overwrite of another transaction's snapshot: DETECTED (checksum of the first snapshot changes; real engine refuses, §3)
+PASS MUTANT automatic deletion of a valid snapshot: DETECTED (file gone; real engine keeps it, §2)
+PASS MUTANT preflight trusting staging-result.json: DETECTED (accepts a corrupted database the real preflight rejects)
+PASS MUTANT preflight without id validation: DETECTED (traversal id no longer reported as invalid)
+PASS MUTANT no root guard: DETECTED (snapshot written inside the live directory; real engine refuses, §4)
+PASS MUTANT no directory check: DETECTED (writes into a foreign directory; real engine refuses, §3)
+
+0 FAIL

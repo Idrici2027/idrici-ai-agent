@@ -1,0 +1,145 @@
+PASS Dart declares the 4 step statuses
+PASS Dart declares the 8 workflow steps + the 2 B129C deletion steps
+PASS Dart declares the 4 cleanup statuses
+PASS result record is a separate file from staging-session.json
+PASS session id pattern rejects separators and traversal
+PASS Dart result summary reports 'sessionId'
+PASS Dart result summary reports 'success'
+PASS Dart result summary reports 'backupValidation'
+PASS Dart result summary reports 'extraction'
+PASS Dart result summary reports 'databaseOpening'
+PASS Dart result summary reports 'sqliteIntegrity'
+PASS Dart result summary reports 'schemaVersionCheck'
+PASS Dart result summary reports 'requiredTablesCheck'
+PASS Dart result summary reports 'relationships'
+PASS Dart result summary reports 'recordAccessibility'
+PASS Dart result summary reports 'schemaVersion'
+PASS Dart result summary reports 'failedStep'
+PASS Dart result summary reports 'failureCode'
+PASS Dart result summary reports 'activated'
+PASS transcribed summary keys == Dart summary keys
+PASS workflow imports neither BrainDatabase/BrainStorage nor sqlite3
+PASS workflow code never names the live database types or sqlite3
+PASS workflow executes no SQL itself
+PASS validation+extraction go through engine.stage once; verification through StagedRelationshipVerifier (stage + B129C re-verification + inspect)
+PASS workflow re-implements no validation, hashing, extraction or database opening
+PASS the only direct delete is the temp result file; sessions are removed only via engine.discardStagedSession
+PASS discardStagedSession used for failed-session cleanup (incl. B129C deletion failures) and explicit cleanup only
+PASS no activation, replacement, rename of databases or rollback logic
+PASS result and inspection always report activated == false
+PASS failed results never carry a staged reference
+PASS success is derived from the step statuses
+PASS workflow does not log
+PASS import 'backup_brain_restore.dart' resolves
+PASS import 'backup_engine.dart' resolves
+PASS import 'backup_staged_relationships.dart' resolves
+PASS import 'backup_staged_verifier.dart' resolves
+PASS import 'backup_staging.dart' resolves
+PASS import 'backup_validator.dart' resolves
+PASS engine additive change: validationPassed + validationReport exposed
+PASS braces and parentheses balanced
+PASS Dart test file declares 22 tests (written, not executed)
+PASS complete workflow succeeds (None)
+PASS every one of the 8 steps passed
+PASS schema version and the 11 required tables reported
+PASS row counts measured by 3C2-A were compared with the staged database
+PASS existing 3C2-A validator called exactly once and accepted the backup
+PASS relationship verifier (which reuses B2A) ran once, on the staged session
+PASS 9 relationship types verified, accessibility checked
+PASS record accessibility verified on every in-scope table
+PASS session id == directory suffix, under the staging root
+PASS staged database reference points at an existing file
+PASS session directory: database, session metadata, result record
+PASS result record written and says success
+PASS no temp result file left
+PASS staging-session.json untouched (verified false, activated false)
+PASS B1 listing still accepts the session after the result record was added
+PASS live database directory identical (bytes, sizes, mtimes, listing)
+PASS source archive unchanged
+PASS no work directory left
+PASS result record and summary contain no record content or ids
+PASS live database still opens and holds its own rows
+PASS staged database is outside the live directory
+PASS schema v1: success with relationships/accessibility notApplicable, 2 required tables (None)
+PASS v1 database kept, not migrated
+PASS invalid backup: not success, no staged reference, no session id
+PASS invalid backup: validation failed, every later step notRun
+PASS failure details: step, code, validation code (archiveCorrupt)
+PASS verifier never ran; nothing staged; nothing left
+PASS live database untouched by a rejected backup
+PASS missing archive: failed result
+PASS truncated archive: failed result
+PASS extraction failure: validation passed, extraction failed (extractionFailed)
+PASS no verification attempted, no leftovers
+PASS cancelled run: failed result, nothing retained
+PASS file altered after extraction: failed (fileModified)
+PASS statuses: opening failed, later steps notRun
+PASS failed session removed (no staged directory, no work directory)
+PASS live database untouched by a failed session
+PASS failed result keeps the session id for diagnostics but no database reference
+PASS 3C2-A accepted a backup whose record has an unreadable timestamp
+PASS staged verification rejected it (recordsInaccessible)
+PASS statuses: everything before accessibility passed, accessibility failed
+PASS relationship codes and detailed report present; no staged reference
+PASS failed session removed
+PASS failure message has no record content
+PASS basic failure integrityCheckFailed -> step sqliteIntegrity, earlier steps passed, later steps notRun, session removed
+PASS basic failure unsupportedSchemaVersion -> step schemaVersion, earlier steps passed, later steps notRun, session removed
+PASS basic failure schemaVersionMismatch -> step schemaVersion, earlier steps passed, later steps notRun, session removed
+PASS basic failure missingTables -> step requiredTables, earlier steps passed, later steps notRun, session removed
+PASS basic failure missingIndexes -> step requiredTables, earlier steps passed, later steps notRun, session removed
+PASS basic failure schemaStructureMismatch -> step requiredTables, earlier steps passed, later steps notRun, session removed
+PASS basic failure databaseMissing -> step databaseOpening, earlier steps passed, later steps notRun, session removed
+PASS basic failure databaseInvalid -> step databaseOpening, earlier steps passed, later steps notRun, session removed
+PASS basic failure fileModified -> step databaseOpening, earlier steps passed, later steps notRun, session removed
+PASS basic failure internalError -> step databaseOpening, earlier steps passed, later steps notRun, session removed
+PASS relationship failure ['orphanedRelationships'] -> relationships/accessibility ('failed', 'passed'), first code reported, session removed
+PASS relationship failure ['missingReferences', 'foreignKeyCheckFailed'] -> relationships/accessibility ('failed', 'passed'), first code reported, session removed
+PASS relationship failure ['recordsInaccessible'] -> relationships/accessibility ('passed', 'failed'), first code reported, session removed
+PASS relationship failure ['orphanedRelationships', 'recordsInaccessible'] -> relationships/accessibility ('failed', 'failed'), first code reported, session removed
+PASS relationship failure ['relationshipQueryFailed'] -> relationships/accessibility ('failed', 'passed'), first code reported, session removed
+PASS relationship failure ['countsChanged'] -> relationships/accessibility ('failed', 'passed'), first code reported, session removed
+PASS databaseUnavailable after basic verification -> opening failed
+PASS a verifier that throws -> failed result, session removed, never success
+PASS success is impossible when 'backupValidation' failed or was not run
+PASS success is impossible when 'extraction' failed or was not run
+PASS success is impossible when 'databaseOpening' failed or was not run
+PASS success is impossible when 'sqliteIntegrity' failed or was not run
+PASS success is impossible when 'schemaVersionCheck' failed or was not run
+PASS success is impossible when 'requiredTablesCheck' failed or was not run
+PASS success is impossible when 'relationships' failed or was not run
+PASS success is impossible when 'recordAccessibility' failed or was not run
+PASS success needs failedStep == null and a staged reference
+PASS keepFailedSessions: files kept for diagnostics, still failed, still no staged reference
+PASS cleanup failure reported as such; the verification failure stays the failure code
+PASS cleanupStaleTemporaryFiles never touches a retained session
+PASS retained session listed by a fresh workflow (restart)
+PASS successful staging data is NOT deleted automatically
+PASS inspectSession: re-verifies and reports the recorded result
+PASS inspectSession: unknown or malformed ids -> null
+PASS inspectSession does not trust the recorded result (tampering detected)
+PASS inspection is repeatable and read-only
+PASS inspection modifies nothing in the session
+PASS 4 concurrent workflow runs all succeed
+PASS 4 distinct session ids, files and directories
+PASS same backup -> identical bytes, in separate files (no overwrite)
+PASS a different backup adds a 5th session without disturbing the others
+PASS a failed session leaves the 5 successful ones untouched
+PASS explicit cleanup removes only the named session
+PASS cleanup of unknown/malformed ids refused; live directory untouched
+PASS damaged (unlisted) session can still be cleaned up explicitly
+PASS a symlink named staged-<id> is never followed or deleted through
+PASS real session ids match the id pattern
+PASS live directory identical after success, failure, inspection and cleanup
+PASS live database still WAL with its own data
+PASS no file named like the live database exists in staging
+PASS result reports activated == false
+PASS session metadata never says activated
+PASS mutant 'no_discard' (failed sessions not cleaned up) is detected
+PASS mutant 'leak_failed' (failed result hands out a staged reference) is detected
+PASS mutant 'auto_delete_success' (successful session deleted automatically) is detected
+PASS mutant 'no_baseline' (row-count baseline not supplied) is detected
+PASS mutant 'no_record' (result record not written) is detected
+PASS mutant 'cleanup_no_id_check' (cleanup accepts path-like ids) is detected
+
+0 FAIL

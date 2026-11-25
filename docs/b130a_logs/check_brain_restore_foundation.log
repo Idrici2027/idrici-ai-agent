@@ -1,0 +1,103 @@
+PASS الملف موجود: android_app/lib/backup/backup_brain_foundation.dart
+PASS توازن الأقواس: backup_brain_foundation.dart
+PASS الملف موجود: android_app/lib/backup/backup_brain_restore.dart
+PASS توازن الأقواس: backup_brain_restore.dart
+PASS الملف موجود: android_app/lib/backup/backup_engine.dart
+PASS توازن الأقواس: backup_engine.dart
+PASS الملف موجود: android_app/lib/backup/backup_format.dart
+PASS توازن الأقواس: backup_format.dart
+PASS الملف موجود: android_app/lib/backup/backup_migration_data_preservation.dart
+PASS توازن الأقواس: backup_migration_data_preservation.dart
+PASS الملف موجود: android_app/lib/backup/backup_migration_activation_plan.dart
+PASS توازن الأقواس: backup_migration_activation_plan.dart
+PASS الملف موجود: android_app/lib/backup/backup_migration_restore_workflow.dart
+PASS توازن الأقواس: backup_migration_restore_workflow.dart
+PASS الملف موجود: android_app/lib/brain/brain_deletion_tombstones.dart
+PASS توازن الأقواس: brain_deletion_tombstones.dart
+PASS مفتاح brain_meta للّقطة معرَّف
+PASS التضمين في brain_meta الموجود (لا جدول جديد)
+PASS foundation: لا جدول ولا فهرس ولا ترحيلة
+PASS foundation: لا يفتح قاعدة Live (لا BrainDatabase/BrainStorage)
+PASS foundation: بلا عناصر null-aware (Dart 3.4)
+PASS restore: لا جدول ولا فهرس ولا ترحيلة
+PASS restore: لا يفتح قاعدة Live (لا BrainDatabase/BrainStorage)
+PASS restore: بلا عناصر null-aware (Dart 3.4)
+PASS المحرك: المزوّد والتضمين في نسخة اللقطة المؤقتة (snapFile)
+PASS المحرك: اللقطة ثم جمع العقل (أحدث علامات) ثم الفحص
+PASS المحرك: ملخص اللقطة في المانيفست
+PASS المحرك: فشل المزوّد يفشل النسخ (فشل مغلق)
+PASS المحرك: المرحلة الجديدة لا تُبلَّغ بلا مزوّد (توافق المستدعين القدامى)
+PASS المانيفست: حقل brainFoundation اختياري يُقرأ بصرامة إن وُجد
+PASS صيغة الحزمة ما زالت الإصدار 1 (إضافة اختيارية فقط)
+PASS السير: الترقية ← تطبيق الحذف ← المعاملة ← الخطة ← التفعيل
+PASS السير: التطبيق إلزامي (لا فتح بالإغفال)
+PASS الخطة تُمرَّر: السير ← مُعِدّ الخطة ← تحقق الحفظ B59
+PASS المعاملة تُنشأ من الجلسة بعد تطبيق الحذف (بصمتها النهائية)
+PASS فشل الحذف يوقف السير قبل المعاملة
+PASS B59: «الأصل المتوقَّع» نسخة مؤقتة بالدالة نفسها وتُحذف في finally
+PASS B59: بصمة الأصل الحقيقي ما زالت تُفحص
+PASS علامات الحزمة تُدمج في سجل الآثار الحيّ (الأقدم يحكم)
+PASS الدمج في السجل قبل تبديل ملف المرحلة
+PASS الفشل مغلق: سجل حيّ غير مقروء ولقطة غير مقبولة
+PASS تحقق مستقل وتراجع كامل بعد التبديل
+PASS مسح محتوى المحذوف من ملف القاعدة (secure_delete + VACUUM)
+PASS محرك التعلم/المحادثة موجود ولم يُحذف: extraction_engine.dart
+PASS extraction_engine.dart لا يعرف شيئاً عن النسخ الموحد (لم يُعدَّل)
+PASS محرك التعلم/المحادثة موجود ولم يُحذف: skills_engine.dart
+PASS skills_engine.dart لا يعرف شيئاً عن النسخ الموحد (لم يُعدَّل)
+PASS محرك التعلم/المحادثة موجود ولم يُحذف: experience_learning.dart
+PASS experience_learning.dart لا يعرف شيئاً عن النسخ الموحد (لم يُعدَّل)
+PASS محرك التعلم/المحادثة موجود ولم يُحذف: conversation_learning.dart
+PASS conversation_learning.dart لا يعرف شيئاً عن النسخ الموحد (لم يُعدَّل)
+PASS محرك التعلم/المحادثة موجود ولم يُحذف: conversation_retrieval.dart
+PASS conversation_retrieval.dart لا يعرف شيئاً عن النسخ الموحد (لم يُعدَّل)
+PASS جملة الحذف ثابتة ومحصورة بالمعرّف: memories
+PASS جملة الحذف ثابتة ومحصورة بالمعرّف: knowledge
+PASS جملة الحذف ثابتة ومحصورة بالمعرّف: experiences
+PASS جملة الحذف ثابتة ومحصورة بالمعرّف: skills
+PASS التضمين لا يترك ملفات جانبية (قاعدة بملف واحد)
+PASS القاعدة المضمَّنة سليمة (integrity/foreign_key)
+PASS القراءة الراجعة تطابق بصمة اللقطة المجمَّعة
+PASS brain_meta: brain_id وcreated_at واللقطة فقط
+PASS ملخص المانيفست يحمل بصمة SHA-256 صالحة
+PASS الحذف: m0 بالمرجع وm2 بنسخة الخادم المربوطة صراحةً؛ m3 بنص مطابق لـm0 يبقى
+PASS التشابه النصي ليس هوية: m3 بالنص نفسه لم يُحذف
+PASS m1 (هوية sh-1) لا علامة تغطيه فيبقى
+PASS الحذف الحيّ بعد النسخة يُطبَّق أيضاً (الحذف النهائي يربح): m1 بالهوية وk2 بالمرجع
+PASS للخطة أثر
+PASS بعد الحذف: integrity_check وforeign_key_check سليمان
+PASS عدد كل جدول بعد = قبل − المحذوف بالضبط
+PASS صفوف الربط للمحذوف أُزيلت تلقائياً (ON DELETE CASCADE)
+PASS ربط المهارة بالمعرفة المحذوفة أُزيل
+PASS المهارات المرتبطة بالمحذوف لم تُحذف (الحذف لا يمتد إلى المشتقات)
+PASS (ضابط) نص m3 المطابق ما زال في الملف لأنه عنصر باقٍ
+PASS (ضابط) النص الفريد موجود قبل الحذف
+PASS secure_delete + VACUUM: محتوى المحذوف لا يبقى في ملف القاعدة
+PASS اللقطة: العناصر المحذوفة انتقلت من items إلى excluded
+PASS اللقطة: excluded تسجّل سبب الحذف بالاستعادة
+PASS اللقطة: النسختان الباقيتان المربوطتان (m4 وserver:44) محفوظتان
+PASS اللقطة: لا علاقة تمسّ عنصراً محذوفاً
+PASS اللقطة: مراجع الإصدارات لعناصر باقية فقط
+PASS اللقطة: علامات السجل الحيّ أُضيفت وعلامات الحزمة محفوظة (لا تُقصّ)
+PASS اللقطة: العدّادات أُعيد حسابها
+PASS اللقطة: أصل علامة الخادم محفوظ
+PASS إعادة بناء الخطة على القاعدة الجديدة = صفر مغطى ولا أثر (idempotent)
+PASS أعداد الخطة المعادة = أعداد القاعدة الجديدة
+PASS تكافؤ B59: الأصل مطبَّقاً عليه الخطة = القاعدة المجهَّزة صفاً بصف (brain_meta تشمل)
+PASS الملف الأصلي لم يُمسّ
+PASS فشل منتصف التطبيق ← ROLLBACK كامل ولا حذف جزئي
+PASS لقطة مضمَّنة مرفوضة بسبب unknownFormat (لا تجاهل صامت)
+PASS لقطة مضمَّنة مرفوضة بسبب unsupportedVersion (لا تجاهل صامت)
+PASS لقطة مضمَّنة مرفوضة بسبب malformed (لا تجاهل صامت)
+PASS لقطة مضمَّنة مرفوضة بسبب unreadableTombstone (لا تجاهل صامت)
+PASS بصمة لا تطابق المانيفست ← رفض
+PASS حزمة قديمة بلا لقطة: لا أثر بلا سجل حيّ
+PASS حزمة قديمة + سجل حيّ: يُطبَّق الحذف الحيّ حتى بلا لقطة
+PASS المانيفست يعلن لقطة وهي غائبة ← رفض
+PASS قاعدة v1 بلا جداول كيانات: تُتخطّى بلا خطأ
+PASS applyTo يتخطى جدولاً غير موجود
+PASS ملف اختبارات Dart للاستعادة موجود (مكتوب لا مُنفَّذ)
+PASS اختبارات الاستعادة: توازن الأقواس
+PASS اختبارات Dart الاستعادة: 11 حالة (≥10)
+
+ALL OK
