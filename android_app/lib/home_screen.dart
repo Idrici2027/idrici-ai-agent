@@ -1,8 +1,6 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-
 import 'avatar_view.dart';
 import 'brain/brain_deletion_requests.dart';
 import 'brain/brain_deletion_tombstones.dart';
@@ -1910,8 +1908,8 @@ class _HomeScreenState extends State<HomeScreen>
               builder: (_) => MethodLibraryScreen(library: _methodLibrary),
             ));
           },
-          child: const ConstrainedBox(
-            constraints: BoxConstraints(minHeight: 56),
+                    child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
