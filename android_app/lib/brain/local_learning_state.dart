@@ -75,13 +75,13 @@ class LocalLearningState {
   Future<void> seedAutoLearnIfAbsent(bool enabled) => _serial(() async {
         try {
           final doc = await _load();
-          if (doc.containsKey('autoLearn')) return false;
+         if (doc.containsKey('autoLearn')) return;
           doc['autoLearn'] = enabled;
           doc['autoLearnUpdatedAt'] =
               DateTime.now().toUtc().toIso8601String();
-          return _save(doc);
+          await _save(doc);
         } catch (_) {
-          return false;
+          return;
         }
       });
 
