@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-
 import '../brain/conversation_retrieval.dart';
 import '../brain/experience_learning.dart';
 import '../brain/brain_experience.dart';
