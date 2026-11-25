@@ -1,0 +1,414 @@
+{
+ "c12_files": [
+  {
+   "change": "added",
+   "path": "android_app/lib/nasiyah/release_zip_reader.dart"
+  },
+  {
+   "change": "added",
+   "path": "android_app/test/nasiyah/release_zip_reader_test.dart"
+  }
+ ],
+ "c13_consistent": true,
+ "c13_summary": {
+  "dart_tests": "NOT RUN",
+  "model_passed": 27,
+  "model_total": 27,
+  "real_passed": 14,
+  "real_total": 14
+ },
+ "checks": {
+  "original_zip_present": true,
+  "patch_present": true,
+  "stable_equals_baseline": true,
+  "workspace_equals_recorded_current": true
+ },
+ "cycle_files": [
+  {
+   "change": "added",
+   "path": "android_app/lib/nasiyah/CYCLE_REPORT_C14.json"
+  },
+  {
+   "change": "added",
+   "path": "android_app/lib/nasiyah/CYCLE_REPORT_C14.md"
+  },
+  {
+   "change": "added",
+   "path": "android_app/lib/nasiyah/PACKAGE_C15.json"
+  },
+  {
+   "change": "added",
+   "path": "android_app/lib/nasiyah/PACKAGE_C15.md"
+  }
+ ],
+ "failed": [],
+ "inventory": {
+  "files_scanned": 121,
+  "id": "zip-extract-deflate",
+  "impact": "The only ZIP reader (StoredZipReader) accepts STORED entries only, so it cannot open a GitHub zipball.",
+  "kind": "capability",
+  "matched": [],
+  "severity": "high",
+  "status": "missing",
+  "title": "Can read/extract deflate-compressed ZIPs (GitHub zipballs)",
+  "unmatched": [
+   "ZLibDecoder|ZLibCodec|package:archive"
+  ]
+ },
+ "notes": [
+  "1. أول مهمة: تشغيل اختبارات Dart الـ14 فعلياً + `flutter analyze` (احتمال خطأ ترجمة غير مستبعد، لم يُترجم الكود قط).",
+  "2. غير مؤكد: نوع الاستثناء الذي يرميه `ZLibDecoder(raw: true)` عند بيانات تالفة. القارئ يلتقط أي خطأ ويحوّله إلى `ReleaseZipException`، لكن اختبار «deflate تالف» (50 بايت 0xFF) يحتاج تأكيداً على Dart الفعلي، وكذلك أن المبتور بصمت يُكشف بفحص الحجم.",
+  "3. مدير C11 (Dart) لم يُشغَّل هو أيضاً؛ اختبارات الفشل/التراجع أعلاه محاكاة له، وصحة `inspect`/`discard` الفعلية تحتاج تشغيل `test/nasiyah/nasiyah_workspace_test.dart`.",
+  "4. `source.path` في workspace.json نسبي؛ المدير يتوقع مساراً مطلقاً عند الفتح على الجهاز (ملاحظة C12).",
+  "5. القارئ غير موصول بأي مكان (الخطوة 5 من الخطة) فلا اختبار تكامل ممكن بعد."
+ ],
+ "notrun": [
+  {
+   "detail": "no Dart/Flutter SDK; SDK download blocked by proxy (403). NOT counted as passed.",
+   "group": "dart",
+   "kind": "NOT-RUN",
+   "name": "flutter test test/nasiyah/release_zip_reader_test.dart",
+   "passed": false
+  }
+ ],
+ "skipped": [
+  {
+   "depends_on": [],
+   "files_outside_nasiyah": [
+    ".github/workflows/release-android.yml"
+   ],
+   "id": "release-publishing",
+   "open_questions": 2,
+   "order": 1
+  },
+  {
+   "depends_on": [],
+   "files_outside_nasiyah": [
+    "android_app/pubspec.yaml"
+   ],
+   "id": "installed-version",
+   "open_questions": 1,
+   "order": 2
+  }
+ ],
+ "source_label": "C11 stable project (C11.zip)",
+ "step": {
+  "depends_on": [],
+  "expected_result": "Entries of a GitHub zipball (deflate-compressed) can be listed and read, rejecting unsafe paths such as ../ and absolute paths.",
+  "files_create": [
+   "android_app/lib/nasiyah/release_zip_reader.dart"
+  ],
+  "files_modify": [],
+  "gap": "missing: Can read/extract deflate-compressed ZIPs (GitHub zipballs)",
+  "id": "zip-extract-deflate",
+  "open_questions": [
+   "dart:io ZLibCodec(raw: true) or the archive package?"
+  ],
+  "order": 3,
+  "priority_reason": "الخطورة: high — الأثر: The only ZIP reader (StoredZipReader) accepts STORED entries only, so it cannot open a GitHub zipball. — يفتح 1 خطوة لاحقة",
+  "score": 37,
+  "success_test": "Fixtures with deflated entries (read back byte-exact), a corrupt entry (fails), and a ../ entry (rejected).",
+  "title": "Can read/extract deflate-compressed ZIPs (GitHub zipballs)"
+ },
+ "tests": [
+  {
+   "detail": "443 files",
+   "group": "stable",
+   "kind": "REAL",
+   "name": "stable tree == original C11.zip (file set + SHA-256)",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "stable",
+   "kind": "REAL",
+   "name": "stable tree == workspace baseline",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "stable",
+   "kind": "REAL",
+   "name": "recorded source fingerprint matches stable",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "stable",
+   "kind": "REAL",
+   "name": "original/C11.zip in C12 is the delivered original (sha256)",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "workspace",
+   "kind": "REAL",
+   "name": "workspace files == recorded current hashes",
+   "passed": true
+  },
+  {
+   "detail": "['android_app/lib/nasiyah/release_zip_reader.dart', 'android_app/test/nasiyah/release_zip_reader_test.dart']",
+   "group": "workspace",
+   "kind": "REAL",
+   "name": "changed files are exactly the two declared (no existing file modified, both added)",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "workspace",
+   "kind": "REAL",
+   "name": "no change outside the declared scope (pubspec, StoredZipReader untouched)",
+   "passed": true
+  },
+  {
+   "detail": "_reader.dart\nchecking file android_app/test/nasiyah/release_zip_reader_test.dart",
+   "group": "rollback",
+   "kind": "REAL",
+   "name": "patch applies cleanly (dry-run) on a copy of stable",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "rollback",
+   "kind": "REAL",
+   "name": "patched copy == workspace source (patch faithful)",
+   "passed": true
+  },
+  {
+   "detail": "443 files",
+   "group": "rollback",
+   "kind": "REAL",
+   "name": "reverse patch restores copy to original byte-for-byte",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "rollback",
+   "kind": "REAL",
+   "name": "discarding workspace folder leaves stable identical to original",
+   "passed": true
+  },
+  {
+   "detail": "corrupt: mismatch android_app/lib/nasiyah/release_zip_reader.dart",
+   "group": "failure",
+   "kind": "MODEL",
+   "name": "workspace tampered new file is detected as corrupt (and untouched copy was ready)",
+   "passed": true
+  },
+  {
+   "detail": "corrupt: missing android_app/lib/nasiyah/release_zip_reader.dart",
+   "group": "failure",
+   "kind": "MODEL",
+   "name": "workspace deleted new file is detected as corrupt (and untouched copy was ready)",
+   "passed": true
+  },
+  {
+   "detail": "corrupt: unrecorded extra.txt",
+   "group": "failure",
+   "kind": "MODEL",
+   "name": "workspace unrecorded extra file is detected as corrupt (and untouched copy was ready)",
+   "passed": true
+  },
+  {
+   "detail": "corrupt: mismatch android_app/pubspec.yaml",
+   "group": "failure",
+   "kind": "MODEL",
+   "name": "workspace tampered existing file is detected as corrupt (and untouched copy was ready)",
+   "passed": true
+  },
+  {
+   "detail": "checked 200 Dart files; 0 problem(s)",
+   "group": "static",
+   "kind": "REAL",
+   "name": "check_dart_static.py on workspace source (not a compiler)",
+   "passed": true
+  },
+  {
+   "detail": "['check_activation_journal.py', 'check_activation_journal_store.py', 'check_backup_engine.py', 'check_backup_staging.py', 'check_saf_dart.py', 'check_saf_native.py']",
+   "group": "regression",
+   "kind": "REAL",
+   "name": "python tool suite: same 6 pre-existing failures as C11 baseline, 4788 PASS",
+   "passed": true
+  },
+  {
+   "detail": "selftest OK (6 assertions)",
+   "group": "regression",
+   "kind": "REAL",
+   "name": "plan selftest",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "zipball layout listed; deflated entries read byte-exact; compressed < original",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "stored entry read",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "empty deflated file reads empty",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "corrupt deflate fails",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "CRC mismatch fails",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "declared size < real fails (bomb guard)",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "declared size > real fails",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "maxBytes enforced before decompress",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "truncated archive rejected",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsafe name rejected: ../evil.txt",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsafe name rejected: a/../../evil.txt",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsafe name rejected: /abs.txt",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsafe name rejected: C:/x.txt",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsafe name rejected: a\\b.txt",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsafe name rejected: ./x",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsafe name rejected: a//b",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "safe names accepted",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "duplicate names rejected",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "encrypted rejected",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "unsupported method rejected",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "not a zip / tiny rejected",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "reading a directory fails",
+   "passed": true
+  },
+  {
+   "detail": "",
+   "group": "model-reader",
+   "kind": "MODEL",
+   "name": "real deflated zip (zipfile) read byte-exact",
+   "passed": true
+  },
+  {
+   "detail": "no Dart/Flutter SDK; SDK download blocked by proxy (403). NOT counted as passed.",
+   "group": "dart",
+   "kind": "NOT-RUN",
+   "name": "flutter test test/nasiyah/release_zip_reader_test.dart",
+   "passed": false
+  }
+ ],
+ "verdict": "NEEDS_REVIEW",
+ "verdict_reasons": [
+  "the real Dart tests were not run: flutter test test/nasiyah/release_zip_reader_test.dart"
+ ],
+ "workspace_id": "c12-zip-reader"
+}
