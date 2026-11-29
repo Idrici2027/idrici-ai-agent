@@ -1,0 +1,64 @@
+{
+  "format": "idrici-c25-results",
+  "version": 1,
+  "source": "C24.zip",
+  "scope": "android_app/lib/methods only; no full-project tests",
+  "environment": {
+    "dart": "not_installed",
+    "flutter": "not_installed",
+    "android_device": "not_available"
+  },
+  "checks": {
+    "static_package_check": {
+      "passed": 15,
+      "failed": 0
+    },
+    "python_reference_vectors": {
+      "passed": 3,
+      "failed": 0
+    },
+    "input_zip_integrity": "passed"
+  },
+  "method_results": [
+    {
+      "method_id": "builtin:sha-256 checksum",
+      "test_ids": [
+        "sha256-known-vector"
+      ],
+      "dart_status": "not_run",
+      "reason": "Dart/Flutter SDK unavailable",
+      "known_vector_reference": "PASS"
+    },
+    {
+      "method_id": "builtin:crc-32 integrity check",
+      "test_ids": [
+        "crc32-vectors-and-streaming"
+      ],
+      "dart_status": "not_run",
+      "reason": "Dart/Flutter SDK unavailable",
+      "known_vector_reference": "PASS"
+    },
+    {
+      "method_id": "builtin:raw deflate inflate via dart:io zlibdecoder",
+      "test_ids": [
+        "deflate-roundtrip-and-invalid-input"
+      ],
+      "dart_status": "not_run",
+      "reason": "Dart/Flutter SDK unavailable"
+    },
+    {
+      "method_id": "builtin:atomic file write (temp file then rename)",
+      "test_ids": [
+        "atomic-write-roundtrip-replace"
+      ],
+      "dart_status": "not_run",
+      "reason": "Dart/Flutter SDK unavailable"
+    }
+  ],
+  "metrics": {
+    "dart_elapsed_micros": "available when Dart test is run",
+    "ram_cpu": "not exposed by portable dart:io API",
+    "accuracy": "1.0 on passing assertions; 0.0 on failed assertions"
+  },
+  "important_limit": "No Dart runtime result is claimed; server-dependent MethodLibrary operations are not benchmarked without a controlled backend."
+}

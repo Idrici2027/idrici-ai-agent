@@ -1,0 +1,31 @@
+{
+  "source_archive": "C40(2).zip",
+  "source_zip_integrity": "PASS",
+  "project": "idrici-ai-agent-main",
+  "local_dart_imports_checked": 604,
+  "missing_local_imports": 0,
+  "stage_paths_present": 29,
+  "stage_paths_expected": 29,
+  "delimiter_balance": "PASS (heuristic structural check)",
+  "secret_file_candidates": [],
+  "temporary_artifact_candidates": [],
+  "dart_sdk_available": false,
+  "flutter_sdk_available": false,
+  "focused_dart_tests": "NOT RUN: Dart/Flutter SDK unavailable",
+  "project_wide_tests": "NOT RUN: out of scope",
+  "apk_build": "NOT RUN: Android Gradle platform files and SDK unavailable",
+  "device_installation": "NOT RUN: Samsung Galaxy J7 Prime 2 not connected",
+  "chat_api_changed": false,
+  "local_brain_context_sharing": "DENY ALL policy preserved; no local context sent",
+  "trained_model_or_weights_included": false,
+  "notes": [
+    "C26-C40 Dart units were consolidated from the archived workspace snapshot into the main android_app/lib paths; historical workspace copy retained.",
+    "UnifiedBrain wraps the existing ChatApi send path; Groq/Render remains the active response provider.",
+    "Local model training remains output-head-only and no training corpus/checkpoint is included.",
+    "Vision requires an injected analyzer; no local vision model is included.",
+    "Evolution observations are in-memory only and do not alter stable weights or source code."
+  ],
+  "duplicate_imports": 0,
+  "secret_scan_note": "No credential files found. sk-... matches are synthetic secret-detection fixtures in existing tests/tools only; no live credential pattern identified.",
+  "home_screen_integration": "UnifiedBrain delegates response to the unchanged ChatApi; explicit remote local-context sharing remains false and DenyAll policy remains active."
+}

@@ -1,0 +1,54 @@
+PASS [MODEL] Dart enums: lesson kinds are exactly the three requested 
+PASS [MODEL] Dart enums: skip reasons 
+PASS [MODEL] Dart constants: minAttempts=2, highConfidenceMinAttempts=3 2,3
+PASS [MODEL] action catalog covers exactly the classifier pattern labels (nothing invented, nothing missing) 12 vs 12
+PASS [MODEL] every catalog action is a non-empty sentence 
+PASS [MODEL] Dart source: causeEstablished is a constant false getter 
+PASS [MODEL] Dart source: imports only dart:convert, dart:io, crypto, path_provider and the four nasiyah files 
+PASS [MODEL] Dart source: never calls a log write API (begin/finish/link/addNote/closeInterrupted) 
+PASS [MODEL] Dart source: the only deletion-like or write calls are on the lessons file (tmp write + rename) 
+PASS [MODEL] Dart source: the lessons folder is a sibling of the log folder, not inside nasiyah_workspaces 
+PASS [MODEL] Dart source: the test-failure action template matches the model 
+PASS [MODEL] scenario: a signature in two attempts becomes a lesson linked to its sources 
+PASS [MODEL] scenario: the action is derived from the lesson, from the catalog, capped at medium 
+PASS [MODEL] scenario: one attempt is not a lesson and is listed as skipped 
+PASS [MODEL] scenario: low-confidence evidence never forms a lesson 
+PASS [MODEL] scenario: a low-confidence attempt is excluded from a lesson others support 
+PASS [MODEL] scenario: insufficient, conflicting and unfinished attempts give no lesson 
+PASS [MODEL] scenario: a recurring failed test: two attempts are medium, three are high 
+PASS [MODEL] scenario: an action is capped at medium even when its failure lesson is high 
+PASS [MODEL] scenario: a note on one source lowers the lesson to its weakest source 
+PASS [MODEL] scenario: contrary attempts list where the same test passed 
+PASS [MODEL] scenario: two successes with a real test give verified-by (capped medium) and passed-test lessons 
+PASS [MODEL] scenario: three high successes are high 
+PASS [MODEL] scenario: model-only successes are never a verified-by pattern 
+PASS [MODEL] scenario: a test that failed elsewhere is listed as contrary 
+PASS [MODEL] scenario: inconsistent successes (no passed test) give no pattern 
+PASS [MODEL] scenario: success patterns produce no avoidance action 
+PASS [MODEL] scenario: invariants: every lesson has >=2 sources, no cause, no low confidence 
+PASS [MODEL] scenario: ids are stable, unique and repeatable 
+PASS [MODEL] scenario: names are matched exactly: Menu and menu are different tests 
+PASS [MODEL] scenario: a label with no catalog entry gives a lesson but no invented action 
+PASS [MODEL] scenario: empty input gives an empty set 
+PASS [MODEL] log read and lessons derived without problems 
+PASS [MODEL] expected lessons are found on a real log [('avoidanceAction', 'environmentIssue:sdk-missing'), ('avoidanceAction', 'testFailure:menu'), ('failureReason', 'environmentIssue:sdk-missing'), ('failureReason', 'testFailure:menu'), ('successPattern', 'passed-test:real:u'), ('successPattern', 'verified-by:real')]
+PASS [MODEL] every source entry of every lesson matches its real log file (seq, hash, attempt, type) 
+PASS [MODEL] deriving leaves every log byte unchanged and adds no file 
+PASS [MODEL] first save writes the lessons file in a sibling folder and nothing else changes 
+PASS [MODEL] saved lessons read back with a verified hash and the same lessons 
+PASS [MODEL] a second save with the same content writes nothing 
+PASS [MODEL] a new log entry changes the fingerprint (the saved lessons become stale) 
+PASS [MODEL] the changed content is saved again 
+PASS [MODEL] a tampered lessons file is refused fingerprint mismatch (the file was changed)
+PASS [MODEL] a damaged lessons file is not overwritten 
+PASS [MODEL] a damaged attempt log is refused and no lessons file is created Entry 000002.json: fingerprint mismatch (the entry was changed)
+PASS [MODEL] an empty log gives an empty set with the genesis fingerprint 
+PASS [MODEL] persistence: unchanged content is not rewritten 
+PASS [MODEL] persistence: damaged file is not overwritten 
+PASS [MODEL] persistence: tampered body is refused on read 
+PASS [MODEL] mutation: every deliberately broken derivation is rejected by the scenarios 12/12; missed=[]
+PASS [MODEL] mutation: every deliberately broken persistence is rejected by the scenarios 3/3; missed=[]
+50/50 passed
+PASS [STATIC] tools/check_dart_static.py — 210 Dart files, 0 problems (NOT a compiler; imports + bracket balance only)
+BLOCKED [FLUTTER] flutter test test/nasiyah/nasiyah_lessons_test.dart — flutter/dart not found in this environment; 28 Dart tests written, NOT RUN
+PASS [PATCH] C19A_CHANGES.patch applies to C18 (3 files) giving the delivered tree; reverse restores C18 byte for byte

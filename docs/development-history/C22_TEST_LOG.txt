@@ -1,0 +1,91 @@
+== C22 structural check (vs C21 baseline) ==
+PASS no MethodSuggestion declared (catalog not copied)
+PASS no file I/O in lib/methods
+PASS no library mutation or remote call in lib/methods
+PASS no re-declared library operation
+PASS original built-in registry still lists 4 methods: ['SHA-256 checksum', 'CRC-32 integrity check', 'Raw DEFLATE inflate via dart:io ZLibDecoder', 'Atomic file write (temp file then rename)']
+PASS original catalog still lists 6 suggestions: 6
+PASS no existing method name is re-typed in lib/methods: []
+PASS new public names do not exist anywhere else in lib/: {}
+PASS lib/methods declares only the access types: ['MethodDirectory', 'MethodEntry', 'MethodKind', 'suggestedMethodsOrigin', 'userMethodsOrigin']
+PASS each MethodEntry factory keeps the original object as source
+PASS built-in origin is the original `where` field
+PASS access files import the original method_library.dart (not a copy)
+PASS access files import the original nasiyah_method_suggester.dart (not a copy)
+PASS directory reads builtInRegisteredMethods, methodSuggestionCatalog and MethodLibrary.load
+PASS origin path exists: android_app/lib/brain/method_library.dart
+PASS origin path exists: android_app/lib/nasiyah/nasiyah_method_suggester.dart
+PASS only the C3 unit test (which tests the original file) still imports it directly: ['test/brain/method_library_test.dart']
+PASS home_screen.dart imports methods/methods.dart
+PASS home_screen.dart no longer imports the original directly
+PASS method_library_screen.dart imports methods/methods.dart
+PASS method_library_screen.dart no longer imports the original directly
+PASS home_screen.dart: no own public name collides with the barrel
+PASS method_library_screen.dart: no own public name collides with the barrel
+PASS unchanged byte for byte: android_app/lib/brain/method_library.dart
+PASS unchanged byte for byte: android_app/lib/nasiyah/nasiyah_method_suggester.dart
+PASS unchanged byte for byte: android_app/lib/chat_api.dart
+PASS unchanged byte for byte: android_app/test/brain/method_library_test.dart
+PASS unchanged byte for byte: android_app/test/nasiyah/nasiyah_method_suggester_test.dart
+PASS no file removed vs C21: []
+PASS only the two consumers changed: ['android_app/lib/home_screen.dart', 'android_app/lib/method_library_screen.dart']
+PASS only the three access files and their test were added: ['android_app/lib/methods/method_directory.dart', 'android_app/lib/methods/method_entry.dart', 'android_app/lib/methods/methods.dart', 'android_app/test/methods/method_directory_test.dart']
+PASS android_app/lib/home_screen.dart: the only line removed is the direct import
+PASS android_app/lib/home_screen.dart: the only line added is the unified import
+PASS android_app/lib/method_library_screen.dart: the only line removed is the direct import
+PASS android_app/lib/method_library_screen.dart: the only line added is the unified import
+PASS public declarations unchanged in android_app/lib/brain/method_library.dart
+PASS public declarations unchanged in android_app/lib/nasiyah/nasiyah_method_suggester.dart
+PASS 8 Dart tests present
+PASS tests import the unified entry
+PASS tests cover: identical(
+PASS tests cover: findById
+PASS tests cover: libraryNamesConsulted
+PASS tests cover: MethodKind.suggested
+
+MODEL RESULT: 89 checks passed. Dart was NOT compiled or run.
+
+== static Dart sanity (NOT a compiler) ==
+checked 220 Dart files; 0 problem(s)
+NOTE: static only - not a compile, not a test run.
+
+== regression: C21 model check ==
+PASS Dart tests cover similar-wording, built-in and already-suggested de-duplication
+PASS string interpolation appears only in summaryAr, never in the catalog
+MODEL RESULT: 59/59 checks passed; 6 suggestions over 4 open gaps; 7 mutants rejected.
+
+== regression: C20 model check ==
+PASS tests cover false-positive prevention and exact history linkage
+MODEL RESULT: 11/11 checks passed; 5 gaps found in supplied C9 inventory.
+
+== regression: C3 method library check (workspace copy) ==
+PASS الواجهة تستدعي المحرك: syncWhenOnline(
+PASS اختبارات منطق الخادم نجحت: 26
+
+34 PASS, 0 FAIL
+
+== mutation test of the C22 check (8 broken variants) ==
+REJECTED x8: نسخ سجل الأساليب المنفَّذة، إنشاء MethodLibrary ثانية، عودة مستهلك للاستيراد المباشر، إخفاء رمز في الحاوية، تعديل المصدر الأصلي، إعادة تعريف عملية للمكتبة، إعادة كتابة اسم أسلوب موجود، نوع عام زائد
+
+== stable tree untouched: diff -rq C21.zip/idrici-ai-agent-main vs this tree ==
+IDENTICAL (byte for byte)
+
+== files changed vs C21.zip (excluding the new C22_* files at the package root) ==
+nasiyah_workspaces/c12-zip-reader/source/android_app/lib/home_screen.dart
+nasiyah_workspaces/c12-zip-reader/source/android_app/lib/method_library_screen.dart
+nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_directory.dart
+nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/method_entry.dart
+nasiyah_workspaces/c12-zip-reader/source/android_app/lib/methods/methods.dart
+nasiyah_workspaces/c12-zip-reader/source/android_app/test/methods/method_directory_test.dart
+nasiyah_workspaces/c12-zip-reader/workspace.json
+
+== patch: apply to a fresh C21 extraction, compare, reverse, compare (executed now) ==
+APPLIED == delivered
+REVERSE RESTORES C21 BYTE FOR BYTE
+
+== workspace.json fingerprints match the files on disk ==
+entries: 471 mismatch: [] untracked: []
+
+== Dart tests ==
+NOT RUN: 8 tests added in android_app/test/methods/method_directory_test.dart; Flutter/Dart SDK is unavailable in this environment.
+No full-suite tests were run.
