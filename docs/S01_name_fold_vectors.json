@@ -1,0 +1,12 @@
+{
+  "_comment": "متجهات مشتركة لـ fold_key: backend/tests/test_method_recognition.py و android_app/test/brain/method_recognition_test.dart",
+  "cases": {
+    "K-means": "kmeans",
+    "k means": "kmeans",
+    "KMeans": "kmeans",
+    "الغابات العشوائية": "غاباتعشوائيه",
+    "الْغَابَاتُ": "غابات",
+    "أسلوب": "اسلوب",
+    "Café": "cafe"
+  }
+}
