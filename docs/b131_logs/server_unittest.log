@@ -1,0 +1,133 @@
+......EE...............................................................................................Groq API error: HTTP 500: {}
+.Groq API error: HTTP 401: {}
+....Groq API error: HTTP 500: sk-SECRET-VALUE-731
+.Groq API error: HTTP 429: sk-SECRET-VALUE-731
+...Groq API error: HTTP 429: {}
+.Groq API error: HTTP 500: {}
+..Groq API error: HTTP 429: {}
+......................................................................................................................................................s...........s.....s...............s.........................EE....................E........................................................................................................................Groq API error: HTTP 429: {}
+.Groq API error: HTTP 500: {}
+.....................................provider health: acme -> auth_failed
+.provider health: acme -> connection_error
+.provider health: groq -> network_down
+provider health: acme -> network_down
+..provider health: acme -> timeout
+.provider health: acme -> quota_exhausted
+.provider health: acme -> rate_limited
+.provider health: acme -> timeout
+provider health: acme -> timeout
+.provider health: acme -> service_down
+provider health: acme -> service_down
+..provider health: acme -> service_down
+.provider health: acme -> timeout
+..provider health: acme -> service_down
+.provider health: acme -> timeout
+.provider health: acme -> check_error
+...provider health loop error: RuntimeError
+provider health loop error: RuntimeError
+........OpenAI-compatible API error: HTTP 429: slow
+.provider health: acme -> rate_limited
+.provider health: acme -> timeout
+.provider health: acme -> timeout
+..provider health: dead -> connection_error
+.provider health: loc -> rate_limited
+...provider health: loc -> timeout
+.provider health: acme -> service_down
+................Groq API error: HTTP 429: slow down
+...................................................................................................provider retry: verifier failed: RuntimeError
+............................provider health: groq -> service_down
+.........provider health: groq -> service_down
+provider health: acme -> service_down
+.provider health: groq -> auth_failed
+..provider router: health unreadable: RuntimeError
+.provider health: groq -> service_down
+provider health: acme -> rate_limited
+..provider health: groq -> rate_limited
+.provider health: groq -> rate_limited
+.provider health: groq -> service_down
+.provider health: groq -> service_down
+.provider health: groq -> service_down
+.provider health: acme -> service_down
+..provider health: groq -> service_down
+.......................................................................AUTO-LEARN skipped: RuntimeError
+......................................................................................................................................................................................................................................................................task resume: runner crashed: RuntimeError
+......................
+======================================================================
+ERROR: test_api (unittest.loader._FailedTest.test_api)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_api
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/unittest/loader.py", line 394, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/unittest/loader.py", line 337, in _get_module_from_name
+    __import__(name)
+  File "/home/claude/w/idrici-ai-agent-main/backend/tests/test_api.py", line 3, in <module>
+    import pytest
+ModuleNotFoundError: No module named 'pytest'
+
+
+======================================================================
+ERROR: test_backup_api (unittest.loader._FailedTest.test_backup_api)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_backup_api
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/unittest/loader.py", line 394, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/unittest/loader.py", line 337, in _get_module_from_name
+    __import__(name)
+  File "/home/claude/w/idrici-ai-agent-main/backend/tests/test_backup_api.py", line 1, in <module>
+    from fastapi.testclient import TestClient
+ModuleNotFoundError: No module named 'fastapi'
+
+
+======================================================================
+ERROR: test_memory (unittest.loader._FailedTest.test_memory)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_memory
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/unittest/loader.py", line 394, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/unittest/loader.py", line 337, in _get_module_from_name
+    __import__(name)
+  File "/home/claude/w/idrici-ai-agent-main/backend/tests/test_memory.py", line 1, in <module>
+    import pytest
+ModuleNotFoundError: No module named 'pytest'
+
+
+======================================================================
+ERROR: test_memory_api (unittest.loader._FailedTest.test_memory_api)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_memory_api
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/unittest/loader.py", line 394, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/unittest/loader.py", line 337, in _get_module_from_name
+    __import__(name)
+  File "/home/claude/w/idrici-ai-agent-main/backend/tests/test_memory_api.py", line 1, in <module>
+    from fastapi.testclient import TestClient
+ModuleNotFoundError: No module named 'fastapi'
+
+
+======================================================================
+ERROR: test_model_provider (unittest.loader._FailedTest.test_model_provider)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_model_provider
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/unittest/loader.py", line 394, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/unittest/loader.py", line 337, in _get_module_from_name
+    __import__(name)
+  File "/home/claude/w/idrici-ai-agent-main/backend/tests/test_model_provider.py", line 1, in <module>
+    import pytest
+ModuleNotFoundError: No module named 'pytest'
+
+
+----------------------------------------------------------------------
+Ran 1062 tests in 120.535s
+
+FAILED (errors=5, skipped=4)
