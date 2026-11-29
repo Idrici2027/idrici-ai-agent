@@ -1,2 +1,0 @@
-PACKAGE STATUS: NOT CERTIFIED (hand-off copy of the project; no approval package was created)
-- quality gate: verdict NEEDS_REVIEW — the real Dart tests were not run: flutter test test/nasiyah/release_zip_reader_test.dart
