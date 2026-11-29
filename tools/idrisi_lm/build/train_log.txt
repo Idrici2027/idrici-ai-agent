@@ -1,0 +1,357 @@
+vocab 3407 samples 10000
+params 1459328
+checkpoint saved at step 40 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'recall': {'exact': 0, 'total': 4, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 9, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+checkpoint saved at step 40 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'howto': {'exact': 0, 'total': 5, 'rate': 0.0}, 'recall': {'exact': 0, 'total': 10, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 2, 'rate': 0.0}, 'unknown': {'exact': 0, 'total': 2, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 1, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+checkpoint saved at step 40 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'recall': {'exact': 0, 'total': 8, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 4, 'rate': 0.0}, 'unknown': {'exact': 0, 'total': 2, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+checkpoint saved at step 40 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'recall': {'exact': 0, 'total': 8, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 6, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 4, 'rate': 0.0}, 'unknown': {'exact': 0, 'total': 1, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 1, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+step 20 loss 5.2490 lr 0.00027 155s
+step 40 loss 5.0799 lr 0.00041 324s
+step 60 loss 4.8334 lr 0.00037 471s
+step 80 loss 4.5016 lr 0.00022 622s
+step 100 loss 4.2348 lr 0.00015 781s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'recall': {'exact': 0, 'total': 9, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'unknown': {'exact': 0, 'total': 3, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 1, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+step 20 loss 4.0912 lr 0.00055 119s
+step 40 loss 3.8409 lr 0.00083 192s
+step 60 loss 3.5958 lr 0.00074 246s
+step 80 loss 3.2960 lr 0.00045 329s
+step 100 loss 3.0536 lr 0.00030 394s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'fact': {'exact': 0, 'total': 2, 'rate': 0.0}, 'unknown': {'exact': 0, 'total': 1, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 4, 'rate': 0.0}, 'recall': {'exact': 0, 'total': 12, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 1, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+step 20 loss 2.1955 lr 0.00055 87s
+step 40 loss 2.1919 lr 0.00083 142s
+step 60 loss 2.1851 lr 0.00074 203s
+step 80 loss 2.1026 lr 0.00045 266s
+step 100 loss 1.9871 lr 0.00030 324s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'chat': {'exact': 0, 'total': 3, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 5, 'rate': 0.0}, 'unknown': {'exact': 0, 'total': 2, 'rate': 0.0}, 'recall': {'exact': 0, 'total': 9, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 1, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+step 20 loss 1.4958 lr 0.00055 99s
+step 40 loss 1.5451 lr 0.00083 160s
+step 60 loss 1.5633 lr 0.00074 217s
+step 80 loss 1.5078 lr 0.00045 277s
+step 100 loss 1.4112 lr 0.00030 329s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+eval exact-match 0.05 {'recall': {'exact': 0, 'total': 10, 'rate': 0.0}, 'unknown': {'exact': 1, 'total': 3, 'rate': 0.333}, 'fact': {'exact': 0, 'total': 2, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 2, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 5842528 bytes
+vocab 3407 samples 10000
+params 1459328
+step 20 loss 1.5388 lr 0.00055 159s
+step 40 loss 1.4280 lr 0.00083 321s
+step 60 loss 1.3545 lr 0.00074 492s
+step 80 loss 1.3144 lr 0.00045 675s
+step 100 loss 1.2003 lr 0.00030 843s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 8.7099 lr 0.00026 108s
+checkpoint saved at step 20 -> build/ckpt_latest.idrisi
+step 40 loss 8.2575 lr 0.00033 221s
+checkpoint saved at step 40 -> build/ckpt_latest.idrisi
+step 60 loss 7.5899 lr 0.00021 331s
+checkpoint saved at step 60 -> build/ckpt_latest.idrisi
+step 80 loss 6.9274 lr 0.00012 442s
+checkpoint saved at step 80 -> build/ckpt_latest.idrisi
+eval exact-match 0.0 {'recall': {'exact': 0, 'total': 4, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 9, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 14675076 bytes
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 8.7077 lr 0.00030 110s
+step 40 loss 8.2067 lr 0.00058 222s
+checkpoint saved at step 50 -> build/ckpt_latest.idrisi
+step 60 loss 7.2984 lr 0.00083 337s
+step 80 loss 6.2345 lr 0.00104 454s
+step 100 loss 5.2190 lr 0.00120 569s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+step 120 loss 4.4020 lr 0.00108 1027s
+step 140 loss 3.6923 lr 0.00096 2166s
+checkpoint saved at step 150 -> build/ckpt_latest.idrisi
+step 160 loss 3.1403 lr 0.00083 3249s
+step 180 loss 2.6810 lr 0.00069 4274s
+step 200 loss 2.3242 lr 0.00057 5414s
+checkpoint saved at step 200 -> build/ckpt_latest.idrisi
+step 220 loss 1.9971 lr 0.00045 5883s
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 1.0652 lr 0.00029 102s
+step 40 loss 1.1711 lr 0.00050 226s
+checkpoint saved at step 50 -> build/ckpt_latest.idrisi
+step 60 loss 1.1367 lr 0.00059 362s
+step 80 loss 1.1294 lr 0.00054 468s
+step 100 loss 1.0662 lr 0.00040 567s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+step 120 loss 0.9956 lr 0.00022 641s
+step 140 loss 0.9185 lr 0.00015 760s
+eval exact-match 0.0 {'recall': {'exact': 0, 'total': 4, 'rate': 0.0}, 'howto': {'exact': 0, 'total': 9, 'rate': 0.0}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 0.7164 lr 0.00029 102s
+step 40 loss 0.7786 lr 0.00052 209s
+checkpoint saved at step 50 -> build/ckpt_latest.idrisi
+step 60 loss 0.7523 lr 0.00065 316s
+step 80 loss 0.7690 lr 0.00066 428s
+step 100 loss 0.7600 lr 0.00057 539s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+step 120 loss 0.7287 lr 0.00035 644s
+step 140 loss 0.6873 lr 0.00020 755s
+checkpoint saved at step 150 -> build/ckpt_latest.idrisi
+step 160 loss 0.6679 lr 0.00015 863s
+eval exact-match 0.25 {'recall': {'exact': 0, 'total': 4, 'rate': 0.0}, 'howto': {'exact': 2, 'total': 9, 'rate': 0.222}, 'fact': {'exact': 2, 'total': 4, 'rate': 0.5}, 'chat': {'exact': 1, 'total': 3, 'rate': 0.333}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 0.4419 lr 0.00029 105s
+step 40 loss 0.4897 lr 0.00052 213s
+checkpoint saved at step 50 -> build/ckpt_latest.idrisi
+step 60 loss 0.4736 lr 0.00065 322s
+step 80 loss 0.5043 lr 0.00066 434s
+step 100 loss 0.5089 lr 0.00057 550s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+step 120 loss 0.4850 lr 0.00035 659s
+step 140 loss 0.4677 lr 0.00020 772s
+checkpoint saved at step 150 -> build/ckpt_latest.idrisi
+step 160 loss 0.4690 lr 0.00015 884s
+eval exact-match 0.35 {'recall': {'exact': 0, 'total': 4, 'rate': 0.0}, 'howto': {'exact': 4, 'total': 9, 'rate': 0.444}, 'fact': {'exact': 2, 'total': 4, 'rate': 0.5}, 'chat': {'exact': 1, 'total': 3, 'rate': 0.333}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 0.2939 lr 0.00029 103s
+step 40 loss 0.3295 lr 0.00052 213s
+checkpoint saved at step 50 -> build/ckpt_latest.idrisi
+step 60 loss 0.3151 lr 0.00065 337s
+step 80 loss 0.3538 lr 0.00066 431s
+step 100 loss 0.3722 lr 0.00057 525s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+step 120 loss 0.3565 lr 0.00035 613s
+step 140 loss 0.3501 lr 0.00020 708s
+checkpoint saved at step 150 -> build/ckpt_latest.idrisi
+step 160 loss 0.3663 lr 0.00015 812s
+eval exact-match 0.3 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 3, 'total': 9, 'rate': 0.333}, 'fact': {'exact': 2, 'total': 4, 'rate': 0.5}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 0.2261 lr 0.00029 157s
+step 40 loss 0.2584 lr 0.00052 310s
+checkpoint saved at step 50 -> build/ckpt_latest.idrisi
+step 60 loss 0.2478 lr 0.00065 480s
+step 80 loss 0.2841 lr 0.00066 613s
+step 100 loss 0.3025 lr 0.00057 694s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+step 120 loss 0.2986 lr 0.00035 795s
+step 140 loss 0.3058 lr 0.00020 891s
+checkpoint saved at step 150 -> build/ckpt_latest.idrisi
+step 160 loss 0.3235 lr 0.00015 1042s
+eval exact-match 0.5 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 7, 'total': 9, 'rate': 0.778}, 'fact': {'exact': 1, 'total': 4, 'rate': 0.25}, 'chat': {'exact': 1, 'total': 3, 'rate': 0.333}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104
+step 20 loss 0.2246 lr 0.00029 135s
+step 40 loss 0.2390 lr 0.00052 282s
+checkpoint saved at step 50 -> build/ckpt_latest.idrisi
+step 60 loss 0.2223 lr 0.00065 418s
+step 80 loss 0.2519 lr 0.00066 559s
+step 100 loss 0.2652 lr 0.00057 700s
+checkpoint saved at step 100 -> build/ckpt_latest.idrisi
+step 120 loss 0.2685 lr 0.00035 834s
+step 140 loss 0.2802 lr 0.00020 975s
+checkpoint saved at step 150 -> build/ckpt_latest.idrisi
+step 160 loss 0.3008 lr 0.00015 1120s
+eval exact-match 0.5 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 7, 'total': 9, 'rate': 0.778}, 'fact': {'exact': 1, 'total': 4, 'rate': 0.25}, 'chat': {'exact': 1, 'total': 3, 'rate': 0.333}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 980
+step 20 loss 0.2923 lr 0.00130 127s
+step 40 loss 0.3874 lr 0.00129 264s
+checkpoint saved at step 1030 -> build/ckpt_latest.idrisi
+step 60 loss 0.3924 lr 0.00129 401s
+step 80 loss 0.4160 lr 0.00128 549s
+step 100 loss 0.4338 lr 0.00127 687s
+checkpoint saved at step 1080 -> build/ckpt_latest.idrisi
+step 120 loss 0.4421 lr 0.00126 824s
+step 140 loss 0.4497 lr 0.00126 964s
+checkpoint saved at step 1130 -> build/ckpt_latest.idrisi
+step 160 loss 0.4747 lr 0.00125 1105s
+eval exact-match 0.3 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 3, 'total': 9, 'rate': 0.333}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'chat': {'exact': 2, 'total': 3, 'rate': 0.667}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 1130
+step 20 loss 0.3155 lr 0.00124 121s
+step 40 loss 0.3861 lr 0.00123 249s
+checkpoint saved at step 1180 -> build/ckpt_latest.idrisi
+step 60 loss 0.3807 lr 0.00123 376s
+step 80 loss 0.3851 lr 0.00122 508s
+step 100 loss 0.3936 lr 0.00121 642s
+checkpoint saved at step 1230 -> build/ckpt_latest.idrisi
+step 120 loss 0.3671 lr 0.00120 793s
+step 140 loss 0.3806 lr 0.00119 944s
+checkpoint saved at step 1280 -> build/ckpt_latest.idrisi
+step 160 loss 0.4113 lr 0.00118 1083s
+step 180 loss 0.4326 lr 0.00117 1214s
+step 200 loss 0.4191 lr 0.00116 1360s
+checkpoint saved at step 1330 -> build/ckpt_latest.idrisi
+eval exact-match 0.25 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 3, 'total': 9, 'rate': 0.333}, 'fact': {'exact': 1, 'total': 4, 'rate': 0.25}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 1330
+step 20 loss 0.2181 lr 0.00115 124s
+step 40 loss 0.2890 lr 0.00115 256s
+checkpoint saved at step 1380 -> build/ckpt_latest.idrisi
+step 60 loss 0.2873 lr 0.00114 406s
+step 80 loss 0.3086 lr 0.00113 547s
+step 100 loss 0.3135 lr 0.00112 681s
+checkpoint saved at step 1430 -> build/ckpt_latest.idrisi
+step 120 loss 0.2892 lr 0.00111 810s
+step 140 loss 0.2980 lr 0.00110 943s
+checkpoint saved at step 1480 -> build/ckpt_latest.idrisi
+step 160 loss 0.3124 lr 0.00109 1080s
+step 180 loss 0.3346 lr 0.00108 1219s
+step 200 loss 0.3272 lr 0.00107 1347s
+checkpoint saved at step 1530 -> build/ckpt_latest.idrisi
+eval exact-match 0.3 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 4, 'total': 9, 'rate': 0.444}, 'fact': {'exact': 1, 'total': 4, 'rate': 0.25}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 1530
+step 20 loss 0.1708 lr 0.00106 132s
+step 40 loss 0.2285 lr 0.00105 271s
+checkpoint saved at step 1580 -> build/ckpt_latest.idrisi
+step 60 loss 0.2275 lr 0.00104 399s
+step 80 loss 0.2531 lr 0.00103 538s
+step 100 loss 0.2465 lr 0.00102 675s
+checkpoint saved at step 1630 -> build/ckpt_latest.idrisi
+step 120 loss 0.2238 lr 0.00101 810s
+step 140 loss 0.2338 lr 0.00100 951s
+checkpoint saved at step 1680 -> build/ckpt_latest.idrisi
+step 160 loss 0.2499 lr 0.00099 1094s
+step 180 loss 0.2569 lr 0.00098 1230s
+step 200 loss 0.2723 lr 0.00097 1361s
+checkpoint saved at step 1730 -> build/ckpt_latest.idrisi
+eval exact-match 0.35 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 5, 'total': 9, 'rate': 0.556}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'chat': {'exact': 1, 'total': 3, 'rate': 0.333}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 1730
+step 20 loss 0.1696 lr 0.00096 124s
+step 40 loss 0.2174 lr 0.00095 370s
+checkpoint saved at step 1780 -> build/ckpt_latest.idrisi
+step 60 loss 0.2107 lr 0.00094 628s
+step 80 loss 0.2207 lr 0.00093 763s
+step 100 loss 0.2138 lr 0.00091 893s
+checkpoint saved at step 1830 -> build/ckpt_latest.idrisi
+step 120 loss 0.1940 lr 0.00090 1020s
+step 140 loss 0.1997 lr 0.00089 1153s
+checkpoint saved at step 1880 -> build/ckpt_latest.idrisi
+step 160 loss 0.2179 lr 0.00088 1482s
+step 180 loss 0.2241 lr 0.00087 1860s
+step 200 loss 0.2329 lr 0.00086 2231s
+checkpoint saved at step 1930 -> build/ckpt_latest.idrisi
+eval exact-match 0.3 {'recall': {'exact': 1, 'total': 4, 'rate': 0.25}, 'howto': {'exact': 5, 'total': 9, 'rate': 0.556}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'chat': {'exact': 0, 'total': 3, 'rate': 0.0}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 1930
+step 20 loss 0.1334 lr 0.00085 122s
+step 40 loss 0.1654 lr 0.00084 246s
+checkpoint saved at step 1980 -> build/ckpt_latest.idrisi
+step 60 loss 0.1651 lr 0.00083 398s
+step 80 loss 0.1764 lr 0.00082 543s
+step 100 loss 0.1767 lr 0.00081 691s
+checkpoint saved at step 2030 -> build/ckpt_latest.idrisi
+step 120 loss 0.1647 lr 0.00080 795s
+step 140 loss 0.1727 lr 0.00079 882s
+checkpoint saved at step 2080 -> build/ckpt_latest.idrisi
+step 160 loss 0.1898 lr 0.00078 1018s
+eval exact-match 0.6 {'recall': {'exact': 2, 'total': 4, 'rate': 0.5}, 'howto': {'exact': 6, 'total': 9, 'rate': 0.667}, 'fact': {'exact': 2, 'total': 4, 'rate': 0.5}, 'chat': {'exact': 2, 'total': 3, 'rate': 0.667}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 2080
+step 20 loss 0.1105 lr 0.00077 118s
+step 40 loss 0.1376 lr 0.00076 250s
+checkpoint saved at step 2130 -> build/ckpt_latest.idrisi
+step 60 loss 0.1333 lr 0.00075 377s
+step 80 loss 0.1430 lr 0.00074 510s
+step 100 loss 0.1378 lr 0.00073 645s
+checkpoint saved at step 2180 -> build/ckpt_latest.idrisi
+step 120 loss 0.1312 lr 0.00072 776s
+step 140 loss 0.1390 lr 0.00071 912s
+checkpoint saved at step 2230 -> build/ckpt_latest.idrisi
+step 160 loss 0.1652 lr 0.00070 1049s
+step 180 loss 0.1722 lr 0.00069 1179s
+step 200 loss 0.1866 lr 0.00068 1307s
+checkpoint saved at step 2280 -> build/ckpt_latest.idrisi
+eval exact-match 0.5 {'recall': {'exact': 2, 'total': 4, 'rate': 0.5}, 'howto': {'exact': 6, 'total': 9, 'rate': 0.667}, 'fact': {'exact': 0, 'total': 4, 'rate': 0.0}, 'chat': {'exact': 2, 'total': 3, 'rate': 0.667}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 2280
+step 20 loss 0.0910 lr 0.00067 130s
+step 40 loss 0.1145 lr 0.00066 269s
+checkpoint saved at step 2330 -> build/ckpt_latest.idrisi
+step 60 loss 0.1100 lr 0.00065 402s
+step 80 loss 0.1199 lr 0.00064 528s
+step 100 loss 0.1140 lr 0.00063 673s
+checkpoint saved at step 2380 -> build/ckpt_latest.idrisi
+step 120 loss 0.1089 lr 0.00062 809s
+step 140 loss 0.1122 lr 0.00061 931s
+checkpoint saved at step 2430 -> build/ckpt_latest.idrisi
+step 160 loss 0.1348 lr 0.00060 1072s
+step 180 loss 0.1420 lr 0.00059 1210s
+step 200 loss 0.1577 lr 0.00058 1345s
+checkpoint saved at step 2480 -> build/ckpt_latest.idrisi
+eval exact-match 0.55 {'recall': {'exact': 2, 'total': 4, 'rate': 0.5}, 'howto': {'exact': 6, 'total': 9, 'rate': 0.667}, 'fact': {'exact': 1, 'total': 4, 'rate': 0.25}, 'chat': {'exact': 2, 'total': 3, 'rate': 0.667}}
+template words 178
+saved 14675080 bytes
+vocab 7000 samples 30000
+params 3667104 base_step 2480
+step 20 loss 0.5204 lr 0.00057 127s
+step 40 loss 0.4192 lr 0.00056 260s
+checkpoint saved at step 2520 -> build/ckpt_latest.idrisi
+step 60 loss 0.3278 lr 0.00055 394s
+step 80 loss 0.2773 lr 0.00054 532s
+checkpoint saved at step 2560 -> build/ckpt_latest.idrisi
+step 100 loss 0.2268 lr 0.00053 682s
+step 120 loss 0.1883 lr 0.00052 822s
+checkpoint saved at step 2600 -> build/ckpt_latest.idrisi
