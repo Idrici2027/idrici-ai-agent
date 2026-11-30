@@ -38,6 +38,10 @@ jobs:
           test -f pubspec.yaml
           test -f lib/main.dart
 
+      - name: Generate missing Android platform files
+        working-directory: android_app
+        run: flutter create --platforms=android --project-name idrici_ai .
+
       - name: Install dependencies
         working-directory: android_app
         run: flutter pub get
