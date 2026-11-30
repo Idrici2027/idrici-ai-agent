@@ -57,7 +57,7 @@ LEVELS = {
 
 MAX_NAME_CHARS = 80
 MAX_SOURCE_CHARS = 6000
-MAX_TOTAL_SOURCE_CHARS = 18000
+MAX_TOTAL_SOURCE_CHARS = 8000
 MIN_TEXT_CHARS = 200
 HTTP_TIMEOUT = 15
 
@@ -1595,7 +1595,7 @@ class ResearchOptions:
     max_registry_fetches: int = 4     # سقف مصادر السجل المجلوبة في عملية بحث واحدة
     max_author_queries: int = 2       # استعلامات «مؤلف + موضوع» (arXiv/OpenAlex)
     # السقف الكلي لحروف المصادر في طلب بناء الحزمة (يؤثر مباشرة في التوكنز:
-    # كل ~3-4 أحرف إنجليزية ≈ توكن واحد، والعربية أكثر كلفة؛ 18000 ≈ 5-6 آلاف توكن).
+    # كل ~3-4 أحرف إنجليزية ≈ توكن واحد، والعربية أكثر كلفة؛ 8000 حرف تقريباً).
     total_source_chars: int = MAX_TOTAL_SOURCE_CHARS
     per_source_chars: int = MAX_SOURCE_CHARS
     clock: Callable[[], float] = time.monotonic
