@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import '../chat_api.dart';
@@ -7,9 +8,6 @@ import '../learning/learning_hub.dart';
 import '../learning/dialogue_learning.dart';
 
 /// شاشة حوار مستقل تقوده Idrici مع النموذج الخلفي.
-///
-/// تسمح لـ Idrici بقيادة حوار مع Groq: اختيار الموضوع، طرح الأسئلة، متابعة
-/// الحوار، تحليل الإجابات، واستخلاص التعلم عبر [LearningHub] الموحد.
 class DialogueScreen extends StatefulWidget {
   const DialogueScreen({super.key, required this.api, required this.hub});
 
@@ -22,6 +20,7 @@ class DialogueScreen extends StatefulWidget {
 
 class _DialogueScreenState extends State<DialogueScreen> {
   final TextEditingController _input = TextEditingController();
+  final TextEditingController _topicInput = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
   DialogueSessionState _state = DialogueSessionState.idle;
@@ -40,11 +39,13 @@ class _DialogueScreenState extends State<DialogueScreen> {
   @override
   void dispose() {
     _input.dispose();
+    _topicInput.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   void _onTurn({required String speaker, required String text}) {
+    if (!mounted) return;
     setState(() {
       _turns.add(_DialogueTurn(speaker: speaker, text: text));
     });
@@ -52,42 +53,98 @@ class _DialogueScreenState extends State<DialogueScreen> {
   }
 
   void _onComplete(DialogueReport report) {
+    if (!mounted) return;
     setState(() {
       _report = report;
       _state = DialogueSessionState.completed;
+      _sending = false;
     });
   }
 
   Future<void> _startDialogue(String topic) async {
+    final cleanTopic = topic.trim();
+    if (cleanTopic.isEmpty || _sending || _session.isActive) return;
+
     setState(() {
-      _topic = topic;
+      _topic = cleanTopic;
       _turns.clear();
       _report = null;
       _state = DialogueSessionState.active;
+      _sending = true;
     });
-    await _session.start(topic: topic);
+
+    try {
+      await _session.start(topic: cleanTopic);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _state = DialogueSessionState.idle;
+        _sending = false;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+        });
+      }
+    }
   }
 
   Future<void> _sendUserMessage() async {
     final text = _input.text.trim();
-    if (text.isEmpty || !_session.isActive) return;
+    if (text.isEmpty || !_session.isActive || _sending) return;
+
     _input.clear();
-    await _session.userSays(text);
+
+    setState(() {
+      _sending = true;
+    });
+
+    try {
+      await _session.userSays(text);
+    } catch (_) {
+      if (mounted) {
+        _onTurn(
+          speaker: 'إدريسي',
+          text: 'حدث خطأ أثناء معالجة الرسالة. حاول مجدداً.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+        });
+      }
+    }
   }
 
   Future<void> _endDialogue() async {
-    await _session.end();
+    if (!_session.isActive || _sending) return;
+
+    setState(() {
+      _sending = true;
+    });
+
+    try {
+      await _session.end();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+        });
+      }
+    }
   }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
+      if (!_scroll.hasClients) return;
+
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
     });
   }
 
@@ -95,13 +152,17 @@ class _DialogueScreenState extends State<DialogueScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_state == DialogueSessionState.idle
-            ? 'حوار مستقل'
-            : _report != null
-                ? 'انتهى الحوار'
-                : 'الحوار مع إدريسي'),
+        title: Text(
+          _state == DialogueSessionState.idle
+              ? 'حوار مستقل'
+              : _report != null
+                  ? 'انتهى الحوار'
+                  : 'الحوار مع إدريسي',
+        ),
       ),
-      body: _state == DialogueSessionState.idle ? _buildTopicPicker() : _buildDialogue(),
+      body: _state == DialogueSessionState.idle
+          ? _buildTopicPicker()
+          : _buildDialogue(),
     );
   }
 
@@ -111,37 +172,52 @@ class _DialogueScreenState extends State<DialogueScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const IdriciIcon(IdriciIcons.bulb, size: 64, color: IdriciColors.accent),
+            const IdriciIcon(
+              IdriciIcons.bulb,
+              size: 64,
+              color: IdriciColors.accent,
+            ),
             const SizedBox(height: 24),
             const Text(
               'حوار مستقل مع إدريسي',
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            const Text(
-              'يدير إدريسي هذا الحوار معك: يختار الموضوع، يطرح الأسئلة، follows up الإجابات، ويستخلص التعلم.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: IdriciColors.textDim),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                'يدير إدريسي هذا الحوار معك: يختار الموضوع، '
+                'يطرح الأسئلة، يتابع الإجابات، ويستخلص التعلم.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: IdriciColors.textDim),
+              ),
             ),
             const SizedBox(height: 24),
             SizedBox(
               width: 320,
               child: TextField(
+                controller: _topicInput,
+                enabled: !_sending,
                 decoration: const InputDecoration(
                   labelText: 'موضوع الحوار',
                   hintText: 'مثلاً: البرمجة، التاريخ، اللغة العربية...',
                   border: OutlineInputBorder(),
                 ),
+                onChanged: (value) {
+                  setState(() {
+                    _topic = value.trim();
+                  });
+                },
                 onSubmitted: _startDialogue,
               ),
             ),
             const SizedBox(height: 16),
             ElevatedButton.icon(
-              onPressed: _topic == null || _topic!.isEmpty
-                  ? null
-                  : () => _startDialogue(_topic!),
+              onPressed: !_sending && (_topic?.trim().isNotEmpty ?? false)
+                  ? () => _startDialogue(_topic!)
+                  : null,
               icon: const IdriciIcon(IdriciIcons.bulb, size: 20),
-              label: const Text('بدء الحوار'),
+              label: Text(_sending ? 'جارٍ بدء الحوار...' : 'بدء الحوار'),
             ),
           ],
         ),
@@ -160,6 +236,7 @@ class _DialogueScreenState extends State<DialogueScreen> {
             itemBuilder: (context, index) {
               final turn = _turns[index];
               final isIdri = turn.speaker == 'إدريسي';
+
               return _DialogueBubble(
                 speaker: turn.speaker,
                 text: turn.text,
@@ -168,6 +245,11 @@ class _DialogueScreenState extends State<DialogueScreen> {
             },
           ),
         ),
+        if (_sending)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: LinearProgressIndicator(),
+          ),
         if (_report != null) _buildReportCard(),
         _buildInputArea(),
       ],
@@ -182,17 +264,26 @@ class _DialogueScreenState extends State<DialogueScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('تقرير الحوار',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const Text(
+              'تقرير الحوار',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
             const SizedBox(height: 8),
             Text('الموضوع: ${_report!.topic}'),
             Text('عدد الأدوار: ${_report!.turns}'),
-            Text('حالة الإكمال: ${_report!.completed ? 'مكتمل' : 'غير مكتمل'}'),
+            Text(
+              'حالة الإكمال: ${_report!.completed ? 'مكتمل' : 'غير مكتمل'}',
+            ),
             if (_report!.conversationId != null)
               Text('معرف المحادثة: ${_report!.conversationId}'),
             const SizedBox(height: 12),
-            const Text('تم استخلاص التعلم من هذا الحوار وتخزينه في أنظمة العقل الحالية.',
-                style: TextStyle(fontSize: 13, color: IdriciColors.textDim)),
+            const Text(
+              'تم استخلاص التعلم من هذا الحوار وتخزينه في أنظمة العقل الحالية.',
+              style: TextStyle(
+                fontSize: 13,
+                color: IdriciColors.textDim,
+              ),
+            ),
           ],
         ),
       ),
@@ -221,14 +312,16 @@ class _DialogueScreenState extends State<DialogueScreen> {
           ),
           const SizedBox(width: 8),
           IconButton(
-            onPressed: _session.isActive && !_sending ? _sendUserMessage : null,
+            onPressed: _session.isActive && !_sending
+                ? _sendUserMessage
+                : null,
             icon: const IdriciIcon(IdriciIcons.send, size: 20),
             tooltip: 'إرسال',
           ),
           const SizedBox(width: 8),
           if (_session.isActive)
             IconButton(
-              onPressed: _endDialogue,
+              onPressed: !_sending ? _endDialogue : null,
               icon: const IdriciIcon(IdriciIcons.close, size: 20),
               tooltip: 'إنهاء الحوار',
             ),
@@ -240,7 +333,11 @@ class _DialogueScreenState extends State<DialogueScreen> {
 
 /// دور واحد في الحوار.
 class _DialogueTurn {
-  const _DialogueTurn({required this.speaker, required this.text});
+  const _DialogueTurn({
+    required this.speaker,
+    required this.text,
+  });
+
   final String speaker;
   final String text;
 }
@@ -260,25 +357,30 @@ class _DialogueBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = isIdri ? IdriciColors.accent : Colors.blueGrey;
+
     return Align(
       alignment: isIdri ? Alignment.centerLeft : Alignment.centerRight,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(12),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.85),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.85,
+        ),
         decoration: BoxDecoration(
-          color: isIdri ? color.withOpacity(0.1) : color.withOpacity(0.1),
+          color: color.withOpacity(0.1),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(speaker,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: color,
-                )),
+            Text(
+              speaker,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
             const SizedBox(height: 4),
             Text(text, style: const TextStyle(fontSize: 14)),
           ],
