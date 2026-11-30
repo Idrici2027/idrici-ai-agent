@@ -176,6 +176,17 @@ def test_research_offline_raises_offline():
         run(ml.research_method("K-means", fetcher=f, provider=ScriptedProvider("{}")))
 
 
+def test_pack_accepts_two_valid_mandatory_sections():
+    minimal = {"summary_ar": "ملخص", "sections": [
+        {"key": "definition", "text": "K-means partitions observations into clusters.",
+         "cites": ["S1"]},
+        {"key": "steps", "items": ["Assign points to nearest centroid", "Update centroid means"],
+         "cites": ["S1"]},
+    ]}
+    out = ml.validate_pack(minimal, {"S1"}, {"S1": ARTICLE})
+    assert {s["key"] for s in out["sections"]} == {"definition", "steps"}
+
+
 def test_sections_with_invented_citations_are_dropped_and_can_fail():
     pack = good_pack(("S1",))
     pack["sections"].append({"key": "history", "text": "made up", "cites": ["S9"]})
