@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-
-import '../learning/learning_hub.dart';
-import '../learning_log_reader.dart';
+import 'learning/learning_hub.dart';
+import 'learning_log_reader.dart';
 
 /// لوحة حصيلة التعلم: تعرض ما اكتسبه العقل فعلياً من المعرفة والتجارب
 /// والمهارات والذكريات، ومصادر التعلم، وتوزيع المعرفة، ونتائج التقييم
@@ -79,13 +78,34 @@ class _LearningOutcomesDashboardState
           _StatCard(
             title: 'إحصائيات التعلم',
             items: [
-              _StatItem(label: 'إجمالي الأحداث', value: '${stats.totalEvents}'),
-              _StatItem(label: 'معرفة جديدة', value: '${stats.newInfo}'),
-              _StatItem(label: 'تصحيحات معرفة', value: '${stats.corrections}'),
-              _StatItem(label: 'تجارب', value: '${stats.experiences}'),
-              _StatItem(label: 'مهارات جديدة', value: '${stats.newSkills}'),
-              _StatItem(label: 'تحديثات مهارات', value: '${stats.skillUpdates}'),
-              _StatItem(label: 'مؤجلة بانتظار المزامنة', value: '${stats.deferredPending}'),
+              _StatItem(
+                label: 'إجمالي الأحداث',
+                value: '${stats.totalEvents}',
+              ),
+              _StatItem(
+                label: 'معرفة جديدة',
+                value: '${stats.newInfo}',
+              ),
+              _StatItem(
+                label: 'تصحيحات معرفة',
+                value: '${stats.corrections}',
+              ),
+              _StatItem(
+                label: 'تجارب',
+                value: '${stats.experiences}',
+              ),
+              _StatItem(
+                label: 'مهارات جديدة',
+                value: '${stats.newSkills}',
+              ),
+              _StatItem(
+                label: 'تحديثات مهارات',
+                value: '${stats.skillUpdates}',
+              ),
+              _StatItem(
+                label: 'مؤجلة بانتظار المزامنة',
+                value: '${stats.deferredPending}',
+              ),
               _StatItem(
                 label: 'التعلم التلقائي',
                 value: stats.autoLearnEnabled ? 'مفعل' : 'معطل',
@@ -99,11 +119,31 @@ class _LearningOutcomesDashboardState
           _SectionTitle(title: 'توزيع التعلم حسب النوع'),
           _DistributionRow(
             items: [
-              _DistItem(label: 'معلومة جديدة', value: stats.newInfo, color: Colors.blue),
-              _DistItem(label: 'تصحيح معرفة', value: stats.corrections, color: Colors.orange),
-              _DistItem(label: 'تجربة', value: stats.experiences, color: Colors.green),
-              _DistItem(label: 'مهارة جديدة', value: stats.newSkills, color: Colors.purple),
-              _DistItem(label: 'تحديث مهارة', value: stats.skillUpdates, color: Colors.teal),
+              _DistItem(
+                label: 'معلومة جديدة',
+                value: stats.newInfo,
+                color: Colors.blue,
+              ),
+              _DistItem(
+                label: 'تصحيح معرفة',
+                value: stats.corrections,
+                color: Colors.orange,
+              ),
+              _DistItem(
+                label: 'تجربة',
+                value: stats.experiences,
+                color: Colors.green,
+              ),
+              _DistItem(
+                label: 'مهارة جديدة',
+                value: stats.newSkills,
+                color: Colors.purple,
+              ),
+              _DistItem(
+                label: 'تحديث مهارة',
+                value: stats.skillUpdates,
+                color: Colors.teal,
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -112,9 +152,18 @@ class _LearningOutcomesDashboardState
           _SectionTitle(title: 'مصادر التعلم'),
           _SourceCard(
             items: [
-              _SourceItem(label: 'الحوار مع النموذج', count: stats.newInfo + stats.corrections),
-              _StatItem(label: 'التجارب المنفذة', value: '${stats.experiences}'),
-              _StatItem(label: 'المهارات المستخلصة', value: '${stats.newSkills}'),
+              _SourceItem(
+                label: 'الحوار مع النموذج',
+                count: stats.newInfo + stats.corrections,
+              ),
+              _SourceItem(
+                label: 'التجارب المنفذة',
+                count: stats.experiences,
+              ),
+              _SourceItem(
+                label: 'المهارات المستخلصة',
+                count: stats.newSkills,
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -124,7 +173,7 @@ class _LearningOutcomesDashboardState
           if (recent.isEmpty)
             const Center(child: Text('لا توجد أحداث تعلم بعد.'))
           else
-            ...recent.map((e) => _LearningEventTile(event: e)).toList(),
+            ...recent.map((e) => _LearningEventTile(event: e)),
 
           const SizedBox(height: 16),
 
@@ -153,15 +202,17 @@ class _StatCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    )),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 16,
               runSpacing: 12,
-              children: items.map((i) => i).toList(),
+              children: items,
             ),
           ],
         ),
@@ -188,16 +239,20 @@ class _StatItem extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Colors.grey[600],
-                )),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Colors.grey[600],
+              ),
+        ),
         const SizedBox(height: 4),
-        Text(value,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: active ? Colors.green : null,
-                )),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: active ? Colors.green : null,
+              ),
+        ),
       ],
     );
   }
@@ -213,11 +268,13 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 8),
-      child: Text(title,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: Colors.grey[800],
-              )),
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: Colors.grey[800],
+            ),
+      ),
     );
   }
 }
@@ -232,10 +289,12 @@ class _DistributionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: items
-          .expand((i) => [
-            Expanded(child: _DistTile(item: i)),
-            if (items.last != i) const VerticalDivider(width: 1),
-          ])
+          .expand(
+            (i) => [
+              Expanded(child: _DistTile(item: i)),
+              if (items.last != i) const VerticalDivider(width: 1),
+            ],
+          )
           .toList(),
     );
   }
@@ -243,7 +302,11 @@ class _DistributionRow extends StatelessWidget {
 
 /// عنصر توزيع واحد.
 class _DistItem {
-  const _DistItem({required this.label, required this.value, this.color});
+  const _DistItem({
+    required this.label,
+    required this.value,
+    this.color,
+  });
 
   final String label;
   final int value;
@@ -260,15 +323,19 @@ class _DistTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Text(item.value.toString(),
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: item.color,
-                )),
+        Text(
+          item.value.toString(),
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: item.color,
+              ),
+        ),
         const SizedBox(height: 4),
-        Text(item.label,
-            style: Theme.of(context).textTheme.bodySmall,
-            textAlign: TextAlign.center),
+        Text(
+          item.label,
+          style: Theme.of(context).textTheme.bodySmall,
+          textAlign: TextAlign.center,
+        ),
       ],
     );
   }
@@ -288,10 +355,15 @@ class _SourceCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('مصادر التعلم',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const Text(
+              'مصادر التعلم',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
             const SizedBox(height: 12),
-            ...items.map((i) => _SourceRow(item: i)).toList(),
+            ...items.map((i) => _SourceRow(item: i)),
           ],
         ),
       ),
@@ -301,7 +373,10 @@ class _SourceCard extends StatelessWidget {
 
 /// عنصر مصدر واحد.
 class _SourceItem {
-  const _SourceItem({required this.label, required this.count});
+  const _SourceItem({
+    required this.label,
+    required this.count,
+  });
 
   final String label;
   final int count;
@@ -326,8 +401,10 @@ class _SourceRow extends StatelessWidget {
               color: Colors.blue[50],
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Text('${item.count}',
-                style: const TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(
+              '${item.count}',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
@@ -349,9 +426,18 @@ class _HintCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            const Icon(Icons.info_outline, color: Colors.amber, size: 20),
+            const Icon(
+              Icons.info_outline,
+              color: Colors.amber,
+              size: 20,
+            ),
             const SizedBox(width: 8),
-            Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
           ],
         ),
       ),
@@ -398,13 +484,16 @@ class _LearningEventTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = _kindColor(event.kind);
+
     return ListTile(
       leading: CircleAvatar(
         backgroundColor: color.withOpacity(0.15),
         child: Icon(Icons.lightbulb, color: color, size: 20),
       ),
-      title: Text(event.title,
-          style: const TextStyle(fontWeight: FontWeight.w500)),
+      title: Text(
+        event.title,
+        style: const TextStyle(fontWeight: FontWeight.w500),
+      ),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -417,35 +506,44 @@ class _LearningEventTile extends StatelessWidget {
                   color: color.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: Text(_kindLabel(event.kind),
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                    )),
+                child: Text(
+                  _kindLabel(event.kind),
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
-              Text(event.sourceKey,
-                  style: TextStyle(
-                    color: Colors.grey[600],
-                    fontSize: 11,
-                  )),
+              Text(
+                event.sourceKey,
+                style: TextStyle(
+                  color: Colors.grey[600],
+                  fontSize: 11,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 4),
           if (event.detail != null && event.detail!.isNotEmpty)
-            Text(event.detail!,
-                style: TextStyle(
-                  color: Colors.grey[700],
-                  fontSize: 12,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis),
+            Text(
+              event.detail!,
+              style: TextStyle(
+                color: Colors.grey[700],
+                fontSize: 12,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
         ],
       ),
       trailing: Text(
         '${event.at.day}/${event.at.month}/${event.at.year}',
-        style: TextStyle(color: Colors.grey[500], fontSize: 11),
+        style: TextStyle(
+          color: Colors.grey[500],
+          fontSize: 11,
+        ),
       ),
     );
   }
