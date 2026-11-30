@@ -2656,9 +2656,24 @@ async def research_method(name: str, *, fetcher: SourceFetcher, provider: Any,
 
     if a is None or not _gate_a(a):
         ran = 0
-        for sid in strategy_order(profile):
-            if ran >= o.max_strategies or st.budget_left() <= 0 or st.remaining() < 1.5:
+        ordered_strategies = strategy_order(profile)
+        # عند تفعيل توسيع النموذج، نحجز له خانة من سقف الاستراتيجيات.
+        # بذلك لا تستهلك الاستراتيجيات السابقة السقف كله قبل بلوغ آخر ملاذ.
+        reserve_model_slot = (
+            o.allow_model_expansion
+            and "model_expansion" in ordered_strategies
+            and o.max_strategies > 0
+        )
+        regular_limit = max(0, o.max_strategies - 1) if reserve_model_slot else o.max_strategies
+        for sid in ordered_strategies:
+            if st.budget_left() <= 0 or st.remaining() < 1.5:
                 break
+            if sid == "model_expansion":
+                if ran >= o.max_strategies:
+                    break
+            elif ran >= regular_limit:
+                # لا نتجاوز الاستراتيجيات العادية المحجوزة كي نصل إلى التوسيع.
+                continue
             a = await _run_strategy(st, sid)
             if st.attempts and st.attempts[-1]["outcome"] != "skipped":
                 ran += 1
