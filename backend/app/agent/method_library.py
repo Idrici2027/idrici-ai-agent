@@ -1775,26 +1775,31 @@ async def _plan_exact(st: SearchState) -> list[Query]:
         if i > 0:
             provs = [x for x in provs if x in ("wikipedia", "arxiv", "openalex", "wikipedia_ar")]
         out += [Query(x, t) for x in provs]
+        # بحث موسّع بالفرنسية للاسم الأصلي (حتى لو كان مكتوباً بالفرنسية
+        # أو لا يحمل علامات accent): مصدر فرنسي ومصدر علمي مستقل.
+        if i == 0 and not is_arabic_text(t):
+            out += [Query("wikipedia_fr", t), Query("openalex", t)]
     return out
 
 
 async def _plan_variants(st: SearchState) -> list[Query]:
     p = st.profile
-    picked: list[str] = []
+    picked: list[tuple[str, str]] = []
     for f in p.forms:
-        if f.kind == "original" or f.lang != "en":
+        if f.kind == "original" or f.lang not in ("en", "ar", "fr"):
             continue
         if f.kind == "abbreviation" and len(fold_key(f.text)) < 4:
             continue
-        if fold_key(f.text) in {fold_key(x) for x in picked + [p.input]}:
+        if fold_key(f.text) in {fold_key(x[0]) for x in picked + [(p.input, "")]}:
             continue
-        picked.append(f.text)
-        if len(picked) >= 4:
+        picked.append((f.text, f.lang))
+        if len(picked) >= 6:
             break
     second = _second_provider(p.domain_key)
     out: list[Query] = []
-    for t in picked:
-        out += [Query("wikipedia", t), Query(second, t)]
+    for t, lang in picked:
+        wiki = "wikipedia" if lang == "en" else f"wikipedia_{lang}"
+        out += [Query(wiki, t), Query(second, t)]
     return out
 
 
@@ -1881,7 +1886,7 @@ async def _plan_model(st: SearchState) -> list[Query]:
     user = (f"NAME: {p.input}\nReturn JSON: {{\"canonical\": str, \"academic\": str, "
             "\"abbreviations\": [str], \"synonyms\": [str], \"english\": [str], "
             "\"arabic\": [str], \"authors\": [str], \"domain\": str, "
-            "\"related\": [str]}. At most 6 items per list. English names only in "
+            "\"related\": [str]}. At most 6 items per list. Put French aliases in french and Arabic aliases in arabic; English names in "
             "\"english\"/\"canonical\"/\"academic\".")
     try:
         text = await asyncio.wait_for(_ask(st.provider, _EXPAND_SYSTEM, user),
@@ -1907,6 +1912,10 @@ async def _plan_model(st: SearchState) -> list[Query]:
                 en.append(t)
     for t in items("arabic"):
         p.add_form(t, "translation_ar", "ar", "model")
+    for t in items("french"):
+        p.add_form(t, "translation_fr", "fr", "model")
+    for t in items("french"):
+        p.add_form(t, "translation_fr", "fr", "model")
     for a in items("authors"):
         if not any(x["name"] == a for x in p.authors):
             p.authors.append({"name": a, "confirmed": False, "origin": "model"})
