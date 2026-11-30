@@ -1,0 +1,676 @@
+{
+ "schema": 1,
+ "updated": "2026-11-28",
+ "_instructions": "سجل المصادر الموثوقة: يُعدَّل دون تغيير الكود. fetch: auto = يُجلب نصه آلياً من الرابط المسجل فقط | link_only = يُعرض مرجعاً ولا يُقرأ | manual = ينتظر منك رابطاً أو قراراً. لا زحف: لا يُجلب إلا الرابط المسجل نفسه. الروابط هنا أُدخلت من معرفة عامة ولم تُفحص بالجلب الفعلي؛ أي فشل جلب يظهر في provider_errors. الافتراضي link_only لما لم يتضح ترخيصه؛ غيّره إلى auto بعد مراجعتك. exam_ref لا يُجلب نصه أبداً. روابط Google Drive: مشاركة عامة (أي شخص لديه الرابط) فقط.",
+ "transcripts_dir": "transcripts",
+ "sources": [
+  {
+   "id": "mit-ocw-18-06",
+   "type": "course_notes",
+   "title": "MIT 18.06 Linear Algebra (OCW)",
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/",
+   "lang": "en",
+   "family": "mit",
+   "tags": [
+    "math_foundations",
+    "ml"
+   ],
+   "fetch": "auto",
+   "weight": 0.75,
+   "note": "مسار من الذاكرة؛ لم يُفحص"
+  },
+  {
+   "id": "mit-ocw-6-034",
+   "type": "course_notes",
+   "title": "MIT 6.034 Artificial Intelligence (OCW)",
+   "url": "https://ocw.mit.edu/courses/6-034-artificial-intelligence-fall-2010/",
+   "lang": "en",
+   "family": "mit",
+   "tags": [
+    "ai"
+   ],
+   "fetch": "auto",
+   "weight": 0.75,
+   "note": "مسار من الذاكرة؛ لم يُفحص"
+  },
+  {
+   "id": "mit-ocw-6-036",
+   "type": "course_notes",
+   "title": "MIT 6.036 Introduction to Machine Learning (OCW)",
+   "url": "https://ocw.mit.edu/courses/6-036-introduction-to-machine-learning-fall-2020/",
+   "lang": "en",
+   "family": "mit",
+   "tags": [
+    "ml",
+    "dl"
+   ],
+   "fetch": "manual",
+   "note": "لستُ متأكداً من المسار؛ تحقق ثم حوّله إلى auto"
+  },
+  {
+   "id": "stanford-cs229",
+   "type": "course_notes",
+   "title": "Stanford CS229 Machine Learning",
+   "url": "https://cs229.stanford.edu/",
+   "lang": "en",
+   "family": "stanford",
+   "tags": [
+    "ml",
+    "math_foundations"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7,
+   "note": "ترخيص غير مُعلن؛ غيّر fetch إلى auto بعد مراجعتك"
+  },
+  {
+   "id": "stanford-cs230",
+   "type": "course_notes",
+   "title": "Stanford CS230 Deep Learning",
+   "url": "https://cs230.stanford.edu/",
+   "lang": "en",
+   "family": "stanford",
+   "tags": [
+    "dl",
+    "ml"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7,
+   "note": "ترخيص غير مُعلن؛ غيّر fetch إلى auto بعد مراجعتك"
+  },
+  {
+   "id": "stanford-cs231n",
+   "type": "course_notes",
+   "title": "Stanford CS231n (course page)",
+   "url": "https://cs231n.stanford.edu/",
+   "lang": "en",
+   "family": "stanford",
+   "tags": [
+    "cv",
+    "dl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7,
+   "note": "ترخيص غير مُعلن؛ غيّر fetch إلى auto بعد مراجعتك"
+  },
+  {
+   "id": "stanford-cs231n-notes",
+   "type": "course_notes",
+   "title": "Stanford CS231n course notes",
+   "url": "https://cs231n.github.io/",
+   "lang": "en",
+   "family": "stanford",
+   "tags": [
+    "cv",
+    "dl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7,
+   "note": "ترخيص غير مُعلن؛ غيّر fetch إلى auto بعد مراجعتك"
+  },
+  {
+   "id": "stanford-cs224n",
+   "type": "course_notes",
+   "title": "Stanford CS224n NLP with Deep Learning",
+   "url": "https://web.stanford.edu/class/cs224n/",
+   "lang": "en",
+   "family": "stanford",
+   "tags": [
+    "nlp",
+    "dl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7,
+   "note": "ترخيص غير مُعلن؛ غيّر fetch إلى auto بعد مراجعتك"
+  },
+  {
+   "id": "stanford-cs336",
+   "type": "course_notes",
+   "title": "Stanford CS336 Language Modeling from Scratch",
+   "url": null,
+   "lang": "en",
+   "family": "stanford",
+   "tags": [
+    "nlp",
+    "genai",
+    "dl"
+   ],
+   "fetch": "manual",
+   "note": "الرابط يتغير كل فصل؛ املأه"
+  },
+  {
+   "id": "stanford-cs221",
+   "type": "course_notes",
+   "title": "Stanford CS221 Artificial Intelligence",
+   "url": null,
+   "lang": "en",
+   "family": "stanford",
+   "tags": [
+    "ai"
+   ],
+   "fetch": "manual",
+   "note": "الرابط يتغير كل فصل؛ املأه"
+  },
+  {
+   "id": "stanford-slp3",
+   "type": "textbook",
+   "title": "Speech and Language Processing (Jurafsky & Martin)",
+   "url": "https://web.stanford.edu/~jurafsky/slp3/",
+   "lang": "en",
+   "family": "book-slp3",
+   "tags": [
+    "nlp"
+   ],
+   "fetch": "link_only",
+   "weight": 0.8
+  },
+  {
+   "id": "stanford-cvxbook",
+   "type": "textbook",
+   "title": "Convex Optimization (Boyd & Vandenberghe)",
+   "url": "https://web.stanford.edu/~boyd/cvxbook/",
+   "lang": "en",
+   "family": "book-cvx",
+   "tags": [
+    "math_foundations"
+   ],
+   "fetch": "link_only",
+   "weight": 0.8
+  },
+  {
+   "id": "cmu-11785",
+   "type": "course_notes",
+   "title": "CMU 11-785 Introduction to Deep Learning",
+   "url": "https://deeplearning.cs.cmu.edu/",
+   "lang": "en",
+   "family": "cmu",
+   "tags": [
+    "dl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7
+  },
+  {
+   "id": "cmu-ml",
+   "type": "course_notes",
+   "title": "CMU Machine Learning (10-xxx)",
+   "url": null,
+   "lang": "en",
+   "family": "cmu",
+   "tags": [
+    "ml"
+   ],
+   "fetch": "manual",
+   "note": "اختر المقرر والفصل واملأ الرابط"
+  },
+  {
+   "id": "berkeley-cs188",
+   "type": "course_notes",
+   "title": "UC Berkeley CS188 Introduction to AI",
+   "url": "https://inst.eecs.berkeley.edu/~cs188/",
+   "lang": "en",
+   "family": "berkeley",
+   "tags": [
+    "ai",
+    "rl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7
+  },
+  {
+   "id": "berkeley-cs285",
+   "type": "course_notes",
+   "title": "UC Berkeley CS285 Deep Reinforcement Learning",
+   "url": "https://rail.eecs.berkeley.edu/deeprlcourse/",
+   "lang": "en",
+   "family": "berkeley",
+   "tags": [
+    "rl",
+    "dl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.7
+  },
+  {
+   "id": "berkeley-cs182",
+   "type": "course_notes",
+   "title": "UC Berkeley CS182 Deep Neural Networks",
+   "url": null,
+   "lang": "en",
+   "family": "berkeley",
+   "tags": [
+    "dl",
+    "cv",
+    "nlp"
+   ],
+   "fetch": "manual",
+   "note": "الرابط يتغير كل فصل؛ املأه"
+  },
+  {
+   "id": "harvard-cs50-ai",
+   "type": "course_notes",
+   "title": "Harvard CS50's Introduction to AI with Python",
+   "url": "https://cs50.harvard.edu/ai/",
+   "lang": "en",
+   "family": "harvard",
+   "tags": [
+    "ai",
+    "ml"
+   ],
+   "fetch": "link_only",
+   "weight": 0.65,
+   "note": "يُرجَّح أن المواد برخصة CC لكن لم أتأكد؛ إن تأكدت غيّر fetch إلى auto"
+  },
+  {
+   "id": "princeton-cs",
+   "type": "course_notes",
+   "title": "Princeton CS/ORFE courses",
+   "url": null,
+   "lang": "en",
+   "family": "princeton",
+   "tags": [
+    "ml",
+    "ai",
+    "adv_algo"
+   ],
+   "fetch": "manual",
+   "note": "اختر مقرراً واملأ الرابط"
+  },
+  {
+   "id": "fastai-course",
+   "type": "course_notes",
+   "title": "fast.ai Practical Deep Learning",
+   "url": "https://course.fast.ai/",
+   "lang": "en",
+   "family": "fastai",
+   "tags": [
+    "dl",
+    "cv",
+    "nlp"
+   ],
+   "fetch": "link_only",
+   "weight": 0.65
+  },
+  {
+   "id": "deeplearning-ai",
+   "type": "course_notes",
+   "title": "DeepLearning.AI",
+   "url": "https://www.deeplearning.ai/",
+   "lang": "en",
+   "family": "deeplearningai",
+   "tags": [
+    "dl",
+    "genai",
+    "agents"
+   ],
+   "fetch": "link_only",
+   "weight": 0.6
+  },
+  {
+   "id": "d2l",
+   "type": "textbook",
+   "title": "Dive into Deep Learning",
+   "url": "https://d2l.ai/",
+   "lang": "en",
+   "family": "book-d2l",
+   "tags": [
+    "dl",
+    "cv",
+    "nlp",
+    "ml"
+   ],
+   "fetch": "auto",
+   "weight": 0.8,
+   "note": "النص برخصة مفتوحة حسب علمي (CC BY-SA)؛ راجع الترخيص قبل الاعتماد"
+  },
+  {
+   "id": "goodfellow-dlbook",
+   "type": "textbook",
+   "title": "Deep Learning (Goodfellow, Bengio, Courville)",
+   "url": "https://www.deeplearningbook.org/",
+   "lang": "en",
+   "family": "book-dlbook",
+   "tags": [
+    "dl",
+    "ml",
+    "math_foundations"
+   ],
+   "fetch": "link_only",
+   "weight": 0.85
+  },
+  {
+   "id": "mml-book",
+   "type": "textbook",
+   "title": "Mathematics for Machine Learning",
+   "url": "https://mml-book.github.io/",
+   "lang": "en",
+   "family": "book-mml",
+   "tags": [
+    "math_foundations",
+    "ml"
+   ],
+   "fetch": "link_only",
+   "weight": 0.8
+  },
+  {
+   "id": "udl-book",
+   "type": "textbook",
+   "title": "Understanding Deep Learning (Prince)",
+   "url": "https://udlbook.github.io/udlbook/",
+   "lang": "en",
+   "family": "book-udl",
+   "tags": [
+    "dl",
+    "genai"
+   ],
+   "fetch": "link_only",
+   "weight": 0.8
+  },
+  {
+   "id": "sutton-barto",
+   "type": "textbook",
+   "title": "Reinforcement Learning: An Introduction (Sutton & Barto)",
+   "url": "http://incompleteideas.net/book/the-book-2nd.html",
+   "lang": "en",
+   "family": "book-rl",
+   "tags": [
+    "rl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.85
+  },
+  {
+   "id": "yt-stanford-online",
+   "type": "video_ref",
+   "title": "Stanford Online (YouTube)",
+   "url": "https://www.youtube.com/@stanfordonline",
+   "lang": "en",
+   "family": "yt:stanfordonline",
+   "tags": [
+    "ml",
+    "dl",
+    "cv",
+    "nlp",
+    "ai"
+   ],
+   "fetch": "link_only",
+   "weight": 0.5,
+   "channel_title": "Stanford Online"
+  },
+  {
+   "id": "yt-mit-ocw",
+   "type": "video_ref",
+   "title": "MIT OpenCourseWare (YouTube)",
+   "url": "https://www.youtube.com/@mitocw",
+   "lang": "en",
+   "family": "yt:mitocw",
+   "tags": [
+    "ml",
+    "ai",
+    "math_foundations",
+    "adv_algo"
+   ],
+   "fetch": "link_only",
+   "weight": 0.5,
+   "channel_title": "MIT OpenCourseWare"
+  },
+  {
+   "id": "yt-cs50",
+   "type": "video_ref",
+   "title": "CS50 (YouTube)",
+   "url": "https://www.youtube.com/@cs50",
+   "lang": "en",
+   "family": "yt:cs50",
+   "tags": [
+    "ai"
+   ],
+   "fetch": "link_only",
+   "weight": 0.5,
+   "channel_title": "CS50"
+  },
+  {
+   "id": "yt-karpathy",
+   "type": "video_ref",
+   "title": "Andrej Karpathy (YouTube)",
+   "url": "https://www.youtube.com/@AndrejKarpathy",
+   "lang": "en",
+   "family": "yt:andrejkarpathy",
+   "tags": [
+    "dl",
+    "nlp",
+    "genai"
+   ],
+   "fetch": "link_only",
+   "weight": 0.5,
+   "channel_title": "Andrej Karpathy"
+  },
+  {
+   "id": "yt-3b1b",
+   "type": "video_ref",
+   "title": "3Blue1Brown (YouTube)",
+   "url": "https://www.youtube.com/@3blue1brown",
+   "lang": "en",
+   "family": "yt:3blue1brown",
+   "tags": [
+    "math_foundations",
+    "dl"
+   ],
+   "fetch": "link_only",
+   "weight": 0.5,
+   "channel_title": "3Blue1Brown"
+  },
+  {
+   "id": "yt-statquest",
+   "type": "video_ref",
+   "title": "StatQuest with Josh Starmer (YouTube)",
+   "url": "https://www.youtube.com/@statquest",
+   "lang": "en",
+   "family": "yt:statquest",
+   "tags": [
+    "ml",
+    "math_foundations"
+   ],
+   "fetch": "link_only",
+   "weight": 0.5,
+   "channel_title": "StatQuest with Josh Starmer"
+  }
+ ],
+ "algerian": {
+  "_instructions": "ضع هنا روابط مقرراتك الجزائرية (صفحة مقرر أو PDF: محاضرة، سلسلة تمارين، امتحان سابق). انسخ _template إلى entries واملأه. type: course_notes | lecture_slides | pdf | exam_ref. lang: ar | fr. الامتحانات (exam_ref) تُعرض مرجعاً فقط ولا يُقرأ نصها ولا تُنسخ أسئلتها. fetch الافتراضي link_only؛ غيّره إلى auto لما تسمح رخصته أو سياسة موقعه. مقررات الجامعة الواحدة عائلة واحدة تلقائياً.",
+  "_template": {
+   "id": "dz-<jamia>-<muqiyas>-<n>",
+   "university": "",
+   "faculty": "",
+   "module": "",
+   "url": "",
+   "lang": "fr",
+   "year": "",
+   "type": "course_notes",
+   "tags": [
+    "ml"
+   ],
+   "fetch": "link_only",
+   "weight": 0.5
+  },
+  "entries": []
+ },
+ "people": [
+  {
+   "name": "Yann LeCun",
+   "tags": [
+    "dl",
+    "cv",
+    "ai"
+   ]
+  },
+  {
+   "name": "Geoffrey Hinton",
+   "tags": [
+    "dl",
+    "ml"
+   ]
+  },
+  {
+   "name": "Yoshua Bengio",
+   "tags": [
+    "dl",
+    "ml",
+    "genai"
+   ]
+  },
+  {
+   "name": "Andrew Ng",
+   "tags": [
+    "ml",
+    "dl",
+    "agents"
+   ]
+  },
+  {
+   "name": "Andrej Karpathy",
+   "tags": [
+    "dl",
+    "nlp",
+    "cv"
+   ]
+  },
+  {
+   "name": "Ian Goodfellow",
+   "tags": [
+    "dl",
+    "genai"
+   ]
+  },
+  {
+   "name": "Fei-Fei Li",
+   "tags": [
+    "cv",
+    "ai"
+   ],
+   "aliases": [
+    "Li Fei-Fei"
+   ]
+  },
+  {
+   "name": "Pieter Abbeel",
+   "tags": [
+    "rl",
+    "ai"
+   ]
+  },
+  {
+   "name": "Sergey Levine",
+   "tags": [
+    "rl",
+    "dl"
+   ]
+  },
+  {
+   "name": "Christopher Manning",
+   "tags": [
+    "nlp",
+    "dl"
+   ],
+   "aliases": [
+    "Christopher D. Manning"
+   ]
+  },
+  {
+   "name": "Percy Liang",
+   "tags": [
+    "nlp",
+    "genai",
+    "agents"
+   ]
+  },
+  {
+   "name": "Ilya Sutskever",
+   "tags": [
+    "dl",
+    "nlp",
+    "genai"
+   ]
+  },
+  {
+   "name": "Demis Hassabis",
+   "tags": [
+    "rl",
+    "ai"
+   ]
+  },
+  {
+   "name": "Daphne Koller",
+   "tags": [
+    "ml",
+    "ai"
+   ]
+  },
+  {
+   "name": "Shunyu Yao",
+   "tags": [
+    "agents",
+    "nlp"
+   ]
+  },
+  {
+   "name": "Jason Wei",
+   "tags": [
+    "nlp",
+    "genai"
+   ]
+  },
+  {
+   "name": "Jonathan Ho",
+   "tags": [
+    "genai"
+   ]
+  },
+  {
+   "name": "Diederik Kingma",
+   "tags": [
+    "dl",
+    "genai"
+   ],
+   "aliases": [
+    "Durk Kingma",
+    "Diederik P. Kingma"
+   ]
+  },
+  {
+   "name": "Chelsea Finn",
+   "tags": [
+    "rl",
+    "dl",
+    "ml"
+   ]
+  },
+  {
+   "name": "Ashish Vaswani",
+   "tags": [
+    "nlp",
+    "dl"
+   ]
+  }
+ ],
+ "discovery": {
+  "arxiv_categories": [
+   "cs.LG",
+   "cs.CV",
+   "cs.CL",
+   "cs.AI",
+   "cs.MA",
+   "stat.ML"
+  ],
+  "tag_queries": {
+   "ml": "machine learning",
+   "dl": "deep learning",
+   "cv": "computer vision",
+   "nlp": "language model",
+   "rl": "reinforcement learning",
+   "ai": "artificial intelligence",
+   "agents": "LLM agents",
+   "genai": "diffusion generative model",
+   "adv_algo": "approximation algorithm",
+   "math_foundations": "convex optimization"
+  }
+ }
+}
