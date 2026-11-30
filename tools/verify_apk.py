@@ -3,15 +3,6 @@
 
 الاستعمال: python3 tools/verify_apk.py path/to/app-release.apk
 
-الفحوص:
-  * سلامة APK ووجود Flutter/Dart runtime؛
-  * وجود الأفاتار الحالي وملفات نموذج إدريسي المعلنة في pubspec.yaml؛
-  * وجود طبقة Kotlin الأصلية لقناة SAF؛
-  * ضغط المكتبات الأصلية حتى يستطيع Android استخراجها عند التثبيت/النقل؛
-  * عبر aapt2: الأيقونة، minSdk، الصلاحيات، استعلام خدمة التعرف على الكلام،
-    ومعمارية armeabi-v7a المتوافقة مع أجهزة Android 32-bit؛
-  * عبر apksigner: التحقق من توقيع APK.
-
 هذا فحص ساكن للحزمة، ولا يثبت تثبيتها أو تشغيلها على هاتف فعلي.
 """
 import glob
@@ -64,28 +55,42 @@ def find_sdk_tool(name):
 
 
 def parse_badging(text):
-    """استخراج حقائق aapt2 من دون الاعتماد على ترتيب الأسطر."""
+    """استخراج حقائق aapt2 مع قبول اختلافات المسافات وعلامات الاقتباس."""
     info = {"permissions": set(), "abis": set(), "icons": []}
-    match = re.search(r"^sdkVersion:'(\d+)'", text, re.M)
+    match = re.search(r"^\s*sdkVersion:\s*['\"]?(\d+)['\"]?\s*$", text, re.M)
     info["minSdk"] = int(match.group(1)) if match else None
-    match = re.search(r"^targetSdkVersion:'(\d+)'", text, re.M)
+    match = re.search(r"^\s*targetSdkVersion:\s*['\"]?(\d+)['\"]?\s*$", text, re.M)
     info["targetSdk"] = int(match.group(1)) if match else None
     match = re.search(
-        r"^package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'",
+        r"^\s*package:\s*name=['\"]([^'\"]+)['\"]\s+versionCode=['\"]([^'\"]*)['\"]\s+versionName=['\"]([^'\"]*)['\"]",
         text,
         re.M,
     )
     info["package"] = match.groups() if match else None
     info["permissions"] = set(
-        re.findall(r"^uses-permission: name='([^']+)'", text, re.M)
+        re.findall(r"^\s*uses-permission:\s*name=['\"]([^'\"]+)['\"]", text, re.M)
     )
-    match = re.search(r"^native-code:(.*)$", text, re.M)
+    match = re.search(r"^\s*native-code:(.*)$", text, re.M)
     if match:
-        info["abis"] = set(re.findall(r"'([^']+)'", match.group(1)))
+        info["abis"] = set(re.findall(r"['\"]([^'\"]+)['\"]", match.group(1)))
     info["icons"] = re.findall(
-        r"^application-icon(?:-\d+)?:\s*'([^']+)'", text, re.M
+        r"^\s*application-icon(?:-\d+)?:\s*['\"]([^'\"]+)['\"]", text, re.M
     )
     return info
+
+
+def parse_xmltree_sdk(text, attribute):
+    """قراءة قيمة SDK من عقدة uses-sdk في Manifest المفكوك بواسطة aapt2."""
+    pattern = (
+        rf"\bandroid:{re.escape(attribute)}(?:\([^)]*\))?\s*=\s*"
+        rf"(?:\(type\s+0x[0-9a-fA-F]+\)\s*)?"
+        rf"(0x[0-9a-fA-F]+|\d+|['\"]\d+['\"])"
+    )
+    match = re.search(pattern, text)
+    if not match:
+        return None
+    value = match.group(1).strip("'\"")
+    return int(value, 16) if value.lower().startswith("0x") else int(value)
 
 
 def stored_native_libs(infos):
@@ -131,10 +136,11 @@ def main(argv):
 
         dex_names = [name for name in names if name.endswith(".dex")]
         dex_data = [archive.read(name) for name in dex_names]
-        check(
-            any(b"SafChannelHandler" in data for data in dex_data),
-            "طبقة Kotlin الأصلية SAF مدمجة في DEX",
-        )
+        dex_strings = b"\n".join(dex_data)
+        # لا نفحص اسم الصنف؛ قد يعيد R8 تسميته. نفحص معرف القناة وثوابت واجهتها.
+        saf_markers = (b"idrici/saf", b"pickFolder", b"pickZip")
+        saf_present = all(marker in dex_strings for marker in saf_markers)
+        check(saf_present, "قناة SAF الأصلية وعمليات اختيار الملفات مدمجة في DEX")
 
         sqlite_libs = [
             name for name in names
@@ -170,30 +176,15 @@ def main(argv):
             capture_output=True,
             text=True,
         )
+        info = {"permissions": set(), "package": None, "icons": [], "minSdk": None, "targetSdk": None}
         if badging.returncode != 0:
             check(False, f"aapt2 dump badging: {badging.stderr.strip()[:240]}")
         else:
             info = parse_badging(badging.stdout)
-            print(
-                "INFO الحزمة:", info["package"],
-                "| minSdk:", info["minSdk"],
-                "| targetSdk:", info["targetSdk"],
-            )
             check(info["package"] is not None, "هوية الحزمة وإصدارها مقروءان")
             check(bool(info["icons"]), "أيقونة Launcher مسجلة داخل APK")
-            check(info["minSdk"] is not None, "minSdkVersion مقروء")
-            if info["minSdk"] is not None:
-                check(
-                    info["minSdk"] <= MAX_MIN_SDK,
-                    f"minSdkVersion={info['minSdk']} متوافق مع Android 8.1",
-                )
 
-            missing = EXPECTED_PERMISSIONS - info["permissions"]
-            check(
-                not missing,
-                f"صلاحيات Android المطلوبة موجودة (الناقص: {sorted(missing)})",
-            )
-
+        # نفك Manifest مرة واحدة؛ نستخدمه أيضاً كمسار موثوق بديل لقيمة SDK.
         xmltree = subprocess.run(
             [aapt2, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"],
             capture_output=True,
@@ -201,11 +192,36 @@ def main(argv):
         )
         if xmltree.returncode != 0:
             check(False, f"aapt2 dump xmltree: {xmltree.stderr.strip()[:240]}")
+            xmltree_text = ""
         else:
+            xmltree_text = xmltree.stdout
             check(
-                "android.speech.RecognitionService" in xmltree.stdout,
+                "android.speech.RecognitionService" in xmltree_text,
                 "استعلام خدمة Android Speech Recognition موجود",
             )
+
+        min_sdk = info["minSdk"]
+        if min_sdk is None and xmltree_text:
+            min_sdk = parse_xmltree_sdk(xmltree_text, "minSdkVersion")
+            if min_sdk is not None:
+                print("INFO تم استخراج minSdkVersion من Manifest المفكوك.")
+        print(
+            "INFO الحزمة:", info["package"],
+            "| minSdk:", min_sdk,
+            "| targetSdk:", info["targetSdk"],
+        )
+        check(min_sdk is not None, "minSdkVersion مقروء")
+        if min_sdk is not None:
+            check(
+                min_sdk <= MAX_MIN_SDK,
+                f"minSdkVersion={min_sdk} متوافق مع Android 8.1",
+            )
+
+        missing = EXPECTED_PERMISSIONS - info["permissions"]
+        check(
+            not missing,
+            f"صلاحيات Android المطلوبة موجودة (الناقص: {sorted(missing)})",
+        )
 
     apksigner = find_sdk_tool("apksigner")
     if not apksigner:
