@@ -1,4 +1,3 @@
-
 name: Build Idrici AI Android APK
 
 on:
@@ -33,15 +32,18 @@ jobs:
         with:
           channel: stable
 
-      - name: Verify Flutter project
+      - name: Verify Flutter project and app icon
         working-directory: android_app
         run: |
           test -f pubspec.yaml
           test -f lib/main.dart
+          test -f app_icon_512.png
+          echo "Flutter project and Idrici app icon found."
 
       - name: Generate missing Android platform files
         working-directory: android_app
-        run: flutter create --platforms=android --project-name idrici_ai .
+        run: |
+          flutter create --platforms=android --project-name idrici_ai .
 
       - name: Add runtime media permissions
         working-directory: android_app
@@ -50,6 +52,10 @@ jobs:
           from pathlib import Path
 
           p = Path('android/app/src/main/AndroidManifest.xml')
+
+          if not p.exists():
+              raise SystemExit('AndroidManifest.xml was not generated.')
+
           s = p.read_text(encoding='utf-8')
 
           permissions = [
@@ -59,7 +65,11 @@ jobs:
 
           for permission in permissions:
               tag = f'<uses-permission android:name="{permission}" />'
+
               if tag not in s:
+                  if '<application' not in s:
+                      raise SystemExit('Application tag not found in manifest.')
+
                   s = s.replace(
                       '<application',
                       tag + '\n    <application',
@@ -67,10 +77,38 @@ jobs:
                   )
 
           p.write_text(s, encoding='utf-8')
-          print('Added CAMERA and RECORD_AUDIO permissions.')
+          print('Camera and microphone permissions configured.')
           PY
 
       - name: Install dependencies
+        working-directory: android_app
+        run: |
+          flutter pub add --dev "flutter_launcher_icons:^0.14.4"
+          flutter pub get
+
+      - name: Generate Idrici launcher icons
+        working-directory: android_app
+        run: |
+          cat > flutter_launcher_icons.yaml <<'YAML'
+          flutter_launcher_icons:
+            android: "ic_launcher"
+            image_path: "app_icon_512.png"
+            min_sdk_android: 21
+            adaptive_icon_background: "#FFFFFF"
+            adaptive_icon_foreground: "app_icon_512.png"
+          YAML
+
+          dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
+
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+
+          echo "Idrici launcher icons generated successfully."
+
+      - name: Clean previous build outputs
+        working-directory: android_app
+        run: flutter clean
+
+      - name: Restore Flutter dependencies
         working-directory: android_app
         run: flutter pub get
 
@@ -79,6 +117,11 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease -x :webview_flutter_android:lintVitalAnalyzeRelease
+
+      - name: Verify APK
+        run: |
+          test -s android_app/build/app/outputs/flutter-apk/app-release.apk
+          echo "APK generated successfully."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
