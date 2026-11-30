@@ -1,0 +1,1244 @@
+<!doctype html>
+<html lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Idrici Avatar</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    /* لون منصّة المجسم نفسه في الواجهة (IdriciColors.stage) فلا يظهر حدّ */
+    background: #F79A55;
+    overflow: hidden;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  canvas#c { display: block; width: 100%; height: 100%; }
+  canvas#gl { display: none; }
+  body.gl canvas#c { visibility: hidden; }
+  body.gl canvas#gl { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  #cam { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0.01; pointer-events: none; }
+  #preview {
+    display: none; position: absolute; left: 10px; top: 10px; width: 66px; height: 88px;
+    border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.85);
+    transform: scaleX(-1); opacity: 0.92; pointer-events: none;
+  }
+  #fallback {
+    display: none; position: absolute; inset: 0; align-items: center; justify-content: center;
+    padding: 24px; text-align: center; color: #ffffff; font: 14px/1.6 sans-serif;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="gl"></canvas>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="preview" width="168" height="224"></canvas>
+<div id="fallback">تعذّر تشغيل المجسم على هذا الجهاز.</div>
+
+<script>
+/*
+ * Idrici robot avatar.
+ *
+ *  - A real 3D robot head rendered with a small self-contained WebGL renderer
+ *    (procedural meshes, no external libraries, no model files).
+ *  - The face (eyes, brows, LED mouth) is drawn in the visor shader, so every
+ *    expression is continuous: blink, happy, focused, listening, speaking.
+ *  - If WebGL is missing, a flat 2D robot with the same face is drawn instead.
+ *  - A second WebGL pass adds the studio background and a bloom on the glowing
+ *    parts only.
+ *
+ * API (called from Flutter) - unchanged:
+ *   avatar.setState('idle'|'listening'|'thinking'|'speaking')
+ *   avatar.setLevel(0..1)   avatar.lookAt(x, y)   avatar.replay()
+ *   avatar.startTracking()  avatar.stopTracking()  avatar.captureFrame()
+ */
+(function () {
+  'use strict';
+
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+  if (!ctx) { document.getElementById('fallback').style.display = 'flex'; return; }
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function ease(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+  function damp(cur, target, rate, dt) { return lerp(cur, target, 1 - Math.exp(-rate * dt)); }
+
+  // Glow colour of each state. Keep in sync with IdriciColors in idrici_design.dart.
+  var COLORS = {
+    idle: [90, 215, 255],
+    listening: [92, 242, 181],
+    thinking: [255, 194, 77],
+    speaking: [138, 180, 255]
+  };
+  var tint = COLORS.idle.slice();
+  var tintTarget = COLORS.idle.slice();
+
+  function rgba(c, a) {
+    return 'rgba(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ',' + a + ')';
+  }
+
+  var S = {
+    state: 'idle', level: 0, age: 0, t: 0,
+    look: { x: 0, y: 0 }, lookStamp: 0, seenStamp: -1e9,
+    lx: 0, ly: 0, mouth: 0, blink: 0, blinkT: 0, nextBlink: 2.5, level_s: 0,
+    blinkCool: 0, sacT: 0, sacX: 0, sacY: 0
+  };
+
+  // ---------------------------------------------------------------- layout
+  var W = 0, H = 0, dpr = 1, u = 1, ox = 0, oy = 0;
+  var dprCap = 1.75, perf = { acc: 0, n: 0, skip: 40 };
+  var GL = null;           // post-processing (declared below)
+  var ROBOT = null;        // WebGL robot (declared below)
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+    var w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    var h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    if (w === W && h === H) { return; }
+    W = canvas.width = w; H = canvas.height = h;
+    if (GL) { GL.size(W, H); }
+    if (ROBOT) { ROBOT.setSize(W, H); }
+    u = Math.min(H / 2.2, W / 2.2);
+    ox = W / 2; oy = H * 0.5;
+  }
+
+  // ================================================================ ROBOT (WebGL)
+  ROBOT = (function () {
+    var rc = document.createElement('canvas');
+    var gl = null;
+    try {
+      gl = rc.getContext('webgl', {
+        alpha: true, premultipliedAlpha: true, antialias: true,
+        depth: true, stencil: false, preserveDrawingBuffer: false
+      });
+    } catch (e) { gl = null; }
+    if (!gl) { return null; }
+
+    // ---------- matrices (column-major)
+    function ident() { return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; }
+    function mul(a, b) {
+      var o = new Array(16), i, j, k;
+      for (i = 0; i < 4; i++) {
+        for (j = 0; j < 4; j++) {
+          var s = 0;
+          for (k = 0; k < 4; k++) { s += a[k * 4 + j] * b[i * 4 + k]; }
+          o[i * 4 + j] = s;
+        }
+      }
+      return o;
+    }
+    function trans(x, y, z) { var m = ident(); m[12] = x; m[13] = y; m[14] = z; return m; }
+    function rotX(a) { var c = Math.cos(a), s = Math.sin(a), m = ident(); m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m; }
+    function rotY(a) { var c = Math.cos(a), s = Math.sin(a), m = ident(); m[0] = c; m[2] = -s; m[8] = s; m[10] = c; return m; }
+    function rotZ(a) { var c = Math.cos(a), s = Math.sin(a), m = ident(); m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m; }
+    function persp(fovy, asp, n, f) {
+      var t = 1 / Math.tan(fovy / 2), m = new Array(16), i;
+      for (i = 0; i < 16; i++) { m[i] = 0; }
+      m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f);
+      return m;
+    }
+    function nmat(m) { return new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]); }
+
+    // ---------- geometry
+    function sgnPow(v, p) { return (v < 0 ? -1 : 1) * Math.pow(Math.abs(v), p); }
+
+    function finish(pos, nrm, idx) {
+      var vb = gl.createBuffer(), nb = gl.createBuffer(), ib = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(nrm), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+      return { vb: vb, nb: nb, ib: ib, n: idx.length };
+    }
+
+    // Super-ellipsoid: e1/e2 near 1 = sphere, near 0 = box. Analytic normals.
+    // taper k: x/z scale by (1 + k*y/B) -> slimmer jaw, broader brow (normals stay exact).
+    function superE(A, B, C, e1, e2, nu, nv, u0, u1, v0, v1, off, k) {
+      var pos = [], nrm = [], idx = [], i, j;
+      off = off || 0; k = k || 0;
+      for (j = 0; j <= nv; j++) {
+        var v = v0 + (v1 - v0) * j / nv, cv = Math.cos(v), sv = Math.sin(v);
+        for (i = 0; i <= nu; i++) {
+          var uu = u0 + (u1 - u0) * i / nu, cu = Math.cos(uu), su = Math.sin(uu);
+          var x = A * sgnPow(cv, e1) * sgnPow(cu, e2);
+          var y = B * sgnPow(sv, e1);
+          var z = C * sgnPow(cv, e1) * sgnPow(su, e2);
+          var nx = sgnPow(cv, 2 - e1) * sgnPow(cu, 2 - e2) / A;
+          var ny = sgnPow(sv, 2 - e1) / B;
+          var nz = sgnPow(cv, 2 - e1) * sgnPow(su, 2 - e2) / C;
+          var L = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+          nx /= L; ny /= L; nz /= L;
+          if (k) {
+            var sc = 1 + k * y / B, sp = k / B;
+            var gy = ny - (x * nx + z * nz) * sp / sc;
+            nx /= sc; nz /= sc; ny = gy;
+            L = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+            nx /= L; ny /= L; nz /= L;
+            x *= sc; z *= sc;
+          }
+          pos.push(x + nx * off, y + ny * off, z + nz * off);
+          nrm.push(nx, ny, nz);
+        }
+      }
+      for (j = 0; j < nv; j++) {
+        for (i = 0; i < nu; i++) {
+          var a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1;
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+      return finish(pos, nrm, idx);
+    }
+
+    // Surface of revolution around Y. prof = [[r, y], ...] from bottom to top, outside.
+    function lathe(prof, seg) {
+      var pos = [], nrm = [], idx = [], i, j, n = prof.length;
+      var pn = [];
+      for (i = 0; i < n; i++) {
+        var a = prof[Math.max(i - 1, 0)], b = prof[Math.min(i + 1, n - 1)];
+        var dr = b[0] - a[0], dy = b[1] - a[1];
+        var L = Math.sqrt(dr * dr + dy * dy) || 1;
+        pn.push([dy / L, -dr / L]);
+      }
+      for (i = 0; i < n; i++) {
+        for (j = 0; j <= seg; j++) {
+          var th = 2 * Math.PI * j / seg, c = Math.cos(th), s = Math.sin(th);
+          pos.push(prof[i][0] * c, prof[i][1], prof[i][0] * s);
+          nrm.push(pn[i][0] * c, pn[i][1], pn[i][0] * s);
+        }
+      }
+      for (i = 0; i < n - 1; i++) {
+        for (j = 0; j < seg; j++) {
+          var a0 = i * (seg + 1) + j, b0 = a0 + 1, c0 = a0 + seg + 1, d0 = c0 + 1;
+          idx.push(a0, c0, b0, b0, c0, d0);
+        }
+      }
+      return finish(pos, nrm, idx);
+    }
+
+    // rounded cylinder profile: radius R, half-height h, corner radius rr
+    function pillProf(R, h, rr) {
+      var p = [[0, -h]], k, N = 5;
+      for (k = 0; k <= N; k++) {
+        var a = -Math.PI / 2 + (Math.PI / 2) * k / N;
+        p.push([R - rr + rr * Math.cos(a), -h + rr + rr * Math.sin(a)]);
+      }
+      for (k = 0; k <= N; k++) {
+        var b = (Math.PI / 2) * k / N;
+        p.push([R - rr + rr * Math.cos(b), h - rr + rr * Math.sin(b)]);
+      }
+      p.push([0, h]);
+      return p;
+    }
+    function ballProf(R) {
+      var p = [], k, N = 12;
+      for (k = 0; k <= N; k++) {
+        var a = -Math.PI / 2 + Math.PI * k / N;
+        p.push([Math.max(R * Math.cos(a), 0), R * Math.sin(a)]);
+      }
+      return p;
+    }
+    // closed ring (torus-like), centre radius r0, tube radius t
+    function ringProf(r0, t) {
+      var p = [], k, N = 10;
+      for (k = 0; k <= N; k++) {
+        var a = -Math.PI / 2 + Math.PI * k / N;      // outer half going up
+        p.push([r0 + t * Math.cos(a), t * Math.sin(a)]);
+      }
+      for (k = 1; k < N; k++) {
+        var b = Math.PI / 2 + Math.PI * k / N;       // inner half going down
+        p.push([r0 + t * Math.cos(b), t * Math.sin(b)]);
+      }
+      return p;
+    }
+
+    // ---------- the robot's dimensions
+    var HD = { A: 1.05, B: 0.80, C: 0.84, e1: 0.58, e2: 0.50, k: 0.07 };  // head shell (softer, tapered)
+    var CD = { A: 1.52, B: 0.64, C: 0.86, e1: 0.46, e2: 0.62 };      // collar / shoulders
+    var HEAD_Y = 0.46, NECK_Y = -0.28, COLLAR_Y = -1.50;
+    var VIS = { hx: 0.80, hy: 0.46, r: 0.27 };                        // visor half-size
+
+    // z of the front surface of a super-ellipsoid at (x, y) (centre-relative)
+    function frontZ(D, x, y) {
+      var sc = 1 + (D.k || 0) * y / D.B;
+      var a = Math.pow(Math.min(Math.abs(y / D.B), 0.999), 2 / D.e1);
+      var rem = Math.pow(1 - a, D.e1 / D.e2) - Math.pow(Math.min(Math.abs(x / sc / D.A), 0.999), 2 / D.e2);
+      return sc * D.C * Math.pow(Math.max(rem, 0.0001), D.e2 / 2);
+    }
+
+    var M = {};
+    M.shell = superE(HD.A, HD.B, HD.C, HD.e1, HD.e2, 80, 48, -Math.PI, Math.PI, -Math.PI / 2, Math.PI / 2, 0, HD.k);
+    // visor patch: wide enough, the shader trims it to a rounded rectangle
+    var ud = 0.80, vd = 0.54;
+    M.bezel = superE(HD.A, HD.B, HD.C, HD.e1, HD.e2, 48, 24, Math.PI / 2 - ud - 0.04, Math.PI / 2 + ud + 0.04, -vd - 0.04, vd + 0.04, 0.010, HD.k);
+    M.visor = superE(HD.A, HD.B, HD.C, HD.e1, HD.e2, 48, 24, Math.PI / 2 - ud, Math.PI / 2 + ud, -vd, vd, 0.020, HD.k);
+    M.collar = superE(CD.A, CD.B, CD.C, CD.e1, CD.e2, 56, 28, -Math.PI, Math.PI, -Math.PI / 2, Math.PI / 2, 0);
+    M.chest = superE(0.40, 0.030, 0.035, 0.5, 0.5, 20, 8, -Math.PI, Math.PI, -Math.PI / 2, Math.PI / 2, 0);
+    M.led = superE(0.15, 0.028, 0.030, 0.5, 0.5, 20, 8, -Math.PI, Math.PI, -Math.PI / 2, Math.PI / 2, 0);
+    M.neck = lathe(pillProf(0.33, 0.065, 0.04), 36);
+    M.ear = lathe(pillProf(0.36, 0.13, 0.07), 40);
+    M.earCap = lathe(pillProf(0.20, 0.03, 0.02), 32);
+    M.earRing = lathe(ringProf(0.285, 0.026), 40);
+    M.stem = lathe(pillProf(0.026, 0.28, 0.02), 14);
+    M.stemBase = lathe(pillProf(0.085, 0.04, 0.03), 24);
+    M.tip = lathe(ballProf(0.085), 24);
+
+    // ---------- shaders
+    var VS = 'attribute vec3 aP;attribute vec3 aN;uniform mat4 uM;uniform mat4 uVP;uniform mat3 uNM;' +
+      'varying vec3 vN;varying vec3 vW;varying vec3 vL;' +
+      'void main(){vec4 w=uM*vec4(aP,1.);vW=w.xyz;vN=uNM*aN;vL=aP;gl_Position=uVP*w;}';
+
+    var FS = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n' +
+      'varying vec3 vN;varying vec3 vW;varying vec3 vL;' +
+      'uniform float uMode;uniform vec3 uBase;uniform vec3 uTint;uniform vec3 uCam;' +
+      'uniform float uPower;uniform float uGlow;uniform float uExp;' +
+      'uniform vec4 uEye;uniform vec4 uBrow;uniform float uBars[9];' +
+      'uniform vec3 uCamL;uniform vec3 uHead;uniform float uMet;uniform mat3 uHR;' +
+      'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}' +
+      'float sdBox(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}' +
+      'float sdSeg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}' +
+      'vec3 env(vec3 r){' +
+      'float up=r.y*.5+.5;' +
+      'vec3 c=mix(vec3(.05,.065,.09),vec3(.52,.59,.68),smoothstep(.0,1.,up));' +
+      'c+=vec3(1.,.97,.93)*smoothstep(.60,.93,dot(r,normalize(vec3(-.45,.75,.5))))*1.5;' +
+      'c+=vec3(.45,.62,.95)*smoothstep(.70,.97,dot(r,normalize(vec3(.85,.15,.25))))*.8;' +
+      'c+=vec3(.90,.95,1.)*smoothstep(.86,.98,dot(r,normalize(vec3(.1,.9,-.35))))*.6;' +
+      'c+=vec3(.85,.60,.45)*smoothstep(.5,.95,dot(r,normalize(vec3(-.3,-.8,.4))))*.12;' +
+      'return c;}' +
+      'vec3 face(vec2 p){' +
+      'float I=0.,G=0.,C=0.;' +
+      'for(int k=0;k<2;k++){float s=k==0?-1.:1.;' +
+      'vec2 c=vec2(s*.36,.07);vec2 g=uEye.xy*vec2(.075,.055);' +
+      'vec2 hs=vec2(.135,.165*uEye.z+.010);' +
+      'float d=sdBox(p-c-g,hs,min(hs.x,hs.y)*.96);' +
+      'float dc=length(p-(c+g+vec2(0.,-.115-(1.-uEye.w)*.8)))-.205;' +
+      'd=max(d,-dc);' +
+      'I=max(I,1.-smoothstep(-.004,.007,d));G=max(G,exp(-max(d,0.)*17.)*.32);' +
+      'C=max(C,smoothstep(.02,.085,-d));' +
+      'float dg=sdBox(p-c-g-vec2(-.045,.085*uEye.z),vec2(.034,.011),.011);' +
+      'C=max(C,(1.-smoothstep(-.002,.004,dg))*smoothstep(.45,.85,uEye.z));' +
+      'float kk=uBrow.x*.055;' +
+      'vec2 a=vec2(s*.225,.375+uBrow.y-kk),b=vec2(s*.495,.375+uBrow.y+kk);' +
+      'float db=sdSeg(p,a,b)-.013;' +
+      'I=max(I,(1.-smoothstep(-.003,.006,db))*.78);G=max(G,exp(-max(db,0.)*22.)*.16);}' +
+      'float x=p.x;float sm=uBrow.w;' +
+      'float yc=-.30+sm*x*x*2.6;float sl=2.*sm*2.6*x;' +
+      'float dist=abs(p.y-yc)*inversesqrt(1.+sl*sl);' +
+      'float dCurve=max(dist-.020,abs(x)-.30);' +
+      'float dBars=1e3;' +
+      'for(int i=0;i<9;i++){float cx=(float(i)-4.)*.080;float h=.016+uBars[i]*.15;' +
+      'dBars=min(dBars,sdBox(p-vec2(cx,-.30+sm*cx*cx*2.6),vec2(.021,h),.021));}' +
+      'float dM=mix(dCurve,dBars,uBrow.z);' +
+      'I=max(I,1.-smoothstep(-.004,.007,dM));G=max(G,exp(-max(dM,0.)*17.)*.30);' +
+      'C=max(C,smoothstep(.008,.020,-dM)*.8);' +
+      'return vec3(I,G,C);}' +
+      'void main(){' +
+      'vec3 N=normalize(vN);vec3 V=normalize(uCam-vW);' +
+      'vec3 Lk=normalize(vec3(-.45,.70,.60));vec3 Lr=normalize(vec3(.80,.25,-.55));' +
+      'float wrap=clamp(dot(N,Lk)*.5+.5,0.,1.);' +
+      'float fres=pow(1.-max(dot(N,V),0.),3.);' +
+      'vec3 R=reflect(-V,N);' +
+      'vec3 col=vec3(0.);float alpha=1.;' +
+      'if(uMode<.5){' +
+      'vec3 Np=normalize(N+(vec3(hash(vL.xy*190.),hash(vL.yz*190.+3.1),hash(vL.zx*190.+7.7))-.5)*.010);' +
+      'vec3 R2=reflect(-V,Np);' +
+      'vec3 hemi=mix(vec3(.42,.46,.54),vec3(1.),N.y*.5+.5);' +
+      'col=uBase*(hemi*.46+wrap*wrap*.54);' +
+      'col*=.80+.20*smoothstep(-.8,-.1,vL.y);' +
+      'float chin=abs(vL.y+.60);' +
+      'float gA=1.-smoothstep(.003,.010,chin);' +
+      'vec2 ec=vec2(vL.z,vL.y+.02);float er=length(ec);' +
+      'float side=smoothstep(.70,.90,abs(vL.x));' +
+      'float gB=(1.-smoothstep(.0025,.009,abs(er-.43)))*side;' +
+      'float gC=(1.-smoothstep(.002,.008,abs(er-.475)))*side;' +
+      'float dl=sdBox(vL.xy-vec2(0.,.63),vec2(.20,.052),.052);' +
+      'float zf=smoothstep(.25,.5,vL.z);' +
+      'float gD=(1.-smoothstep(.002,.007,abs(dl)))*zf;' +
+      'float well=(1.-smoothstep(-.004,.004,dl))*zf;' +
+      'col*=1.-.55*max(gA,gB)-.30*gC-.50*gD-.30*well;' +
+      'col+=.05*(1.-smoothstep(.002,.007,abs(chin-.012)))*wrap;' +
+      'float sa=mod(atan(ec.y,ec.x)+1.5708,2.0944)-1.0472;' +
+      'vec2 sp=er*vec2(cos(sa),sin(sa))-vec2(.395,0.);' +
+      'float scr=(1.-smoothstep(.012,.020,length(sp)))*side*(1.-smoothstep(.40,.43,er));' +
+      'col=mix(col,vec3(.16,.18,.21),scr*.85);' +
+      'col+=.5*scr*(1.-smoothstep(.0,.008,length(sp-vec2(-.004,.004))));' +
+      'col+=env(R)*(.06+.30*fres);' +
+      'col+=pow(max(dot(R2,Lk),0.),90.)*.85;' +
+      'col+=pow(max(dot(R2,Lk),0.),12.)*.07;' +
+      'float rimL=pow(1.-max(dot(N,V),0.),2.2)*clamp(dot(N,Lr)*.5+.6,0.,1.);' +
+      'col+=vec3(.50,.70,1.)*rimL*.28+vec3(.55,.75,1.)*pow(max(dot(R2,Lr),0.),36.)*.40;' +
+      'col*=mix(vec3(1.),vec3(.93,.97,1.05),fres);' +
+      'col+=uTint*fres*.30*uGlow;' +
+      'float nd=sdBox(vL.xy,vec2(' + (VIS.hx + 0.035).toFixed(3) + ',' + (VIS.hy + 0.035).toFixed(3) + '),' + (VIS.r + 0.035).toFixed(3) + ');' +
+      'col+=uTint*exp(-max(nd,0.)*3.4)*smoothstep(.1,.5,vL.z)*.085*uPower;' +
+      '}else if(uMode<1.5){' +
+      'float met=uMet;' +
+      'float br=hash(vec2(floor(vL.y*90.),1.));' +
+      'vec3 F0=mix(vec3(.05),uBase*1.5+.06,met);' +
+      'col=uBase*(.55+.75*wrap)*(1.-.35*met);' +
+      'col*=.965+.07*br;' +
+      'col+=env(R)*F0*(.60+1.1*fres);' +
+      'col+=vec3(.9,.95,1.)*pow(max(dot(R,Lk),0.),34.)*(.16+.50*met);' +
+      'col+=vec3(.5,.7,1.)*pow(max(dot(R,Lr),0.),30.)*(.10+.30*met);' +
+      'col+=uTint*fres*.20*uGlow;' +
+      'vec2 q=vec2((vW.x-uHead.x-.30)/1.25,(vW.y-(uHead.y-1.05))/.60);' +
+      'col*=1.-.58*exp(-dot(q,q)*1.1);' +
+      'col+=uTint*exp(-length((vW-vec3(0.,-1.14,.85))*vec3(1.,1.7,1.))*2.4)*.16*uPower*step(0.,N.z);' +
+      '}else if(uMode<2.5){' +
+      'vec2 p=vL.xy;' +
+      'float sd=sdBox(p,vec2(' + VIS.hx.toFixed(3) + ',' + VIS.hy.toFixed(3) + '),' + VIS.r.toFixed(3) + ');' +
+      'alpha=1.-smoothstep(-.006,.006,sd);' +
+      'vec3 Vl=normalize(uCamL-vL);' +
+      'vec2 pq=Vl.xy/max(Vl.z,.40);' +
+      'vec2 q1=p-pq*.045;vec2 q2=p-pq*.12;' +
+      'float Fg=.04+.96*pow(1.-max(dot(N,V),0.),4.);' +
+      'col=mix(vec3(.003,.006,.010),vec3(.020,.028,.040),smoothstep(.15,1.,length(p/vec2(.8,.46))));' +
+      'col+=env(R)*(.030+.50*Fg);' +
+      'col+=vec3(.95,.97,1.)*(pow(max(dot(R,Lk),0.),120.)*.60+pow(max(dot(R,Lk),0.),10.)*.035);' +
+      'col+=vec3(.55,.75,1.)*pow(max(dot(R,Lr),0.),50.)*.30;' +
+      'float rimg=exp(-abs(sd+.012)*150.);' +
+      'col+=env(R)*rimg*.20;' +
+      'float sw=p.x*.75+p.y*.95-.30+Vl.x*.55;' +
+      'col+=vec3(.90,.95,1.)*((1.-smoothstep(.0,.10,abs(sw)-.02))*.055+(1.-smoothstep(.0,.05,abs(sw+.26)-.008))*.028)*(.5+.5*smoothstep(.0,.05,-sd));' +
+      'col*=.62+.38*smoothstep(0.,.07,-sd);' +
+      'col+=uTint*exp(-abs(sd+.025)*55.)*.10*uPower;' +
+      'vec3 f1=face(q1);vec3 f2=face(q2);' +
+      'vec2 cf=abs(fract(q1*70.)-.5)*2.;' +
+      'float cell=1.-.20*smoothstep(.55,.95,max(cf.x,cf.y));' +
+      'float I1=f1.x*(.78+.22*f1.z);' +
+      'vec3 fc=uTint*(I1*cell+f1.y)+vec3(.50,.55,.60)*f1.x*f1.x*.40*(1.-.55*f1.z);' +
+      'fc+=mix(uTint,vec3(1.),.30)*f1.z*f1.x*.10;' +
+      'fc+=uTint*(f2.y*.30+f2.x*.07);' +
+      'col+=fc*uPower*uGlow;' +
+      '}else if(uMode<3.5){' +
+      'col=mix(uTint,vec3(1.),pow(max(dot(N,V),0.),4.)*.55)*uGlow;' +
+      '}else{' +
+      'vec2 bh=vec2(' + (VIS.hx + 0.035).toFixed(3) + ',' + (VIS.hy + 0.035).toFixed(3) + ');float bq=' + (VIS.r + 0.035).toFixed(3) + ';' +
+      'float sb=sdBox(vL.xy,bh,bq);' +
+      'alpha=1.-smoothstep(-.006,.006,sb);' +
+      'vec2 e=vec2(.003,0.);' +
+      'vec2 n2=normalize(vec2(sdBox(vL.xy+e.xy,bh,bq)-sdBox(vL.xy-e.xy,bh,bq),sdBox(vL.xy+e.yx,bh,bq)-sdBox(vL.xy-e.yx,bh,bq))+vec2(1e-5));' +
+      'float w=clamp(-sb/.035,0.,1.);' +
+      'vec3 Nb=normalize(N+uHR*vec3(n2*(1.-w)*1.2,0.));' +
+      'vec3 Rb=reflect(-V,Nb);' +
+      'float wb=clamp(dot(Nb,Lk)*.5+.5,0.,1.);' +
+      'col=uBase*(.35+.65*wb)+vec3(.045,.050,.058);' +
+      'col+=env(Rb)*(.16+.20*(1.-w));' +
+      'col+=vec3(.9,.95,1.)*pow(max(dot(Rb,Lk),0.),30.)*.55;' +
+      '}' +
+      'if(uMode<2.5||uMode>3.5){col*=uExp;}' +
+      'if(uMode<1.5||uMode>3.5){vec3 hi=max(col-.72,0.);col=min(col,vec3(.72))+(1.-exp(-hi/.28))*.28;}' +
+      'col=clamp(col,0.,1.);' +
+      'gl_FragColor=vec4(col*alpha,alpha);}';
+
+    function sh(type, src) {
+      var o = gl.createShader(type);
+      gl.shaderSource(o, src); gl.compileShader(o);
+      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { throw new Error(gl.getShaderInfoLog(o)); }
+      return o;
+    }
+    var pr;
+    try {
+      pr = gl.createProgram();
+      gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS));
+      gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
+      gl.bindAttribLocation(pr, 0, 'aP');
+      gl.bindAttribLocation(pr, 1, 'aN');
+      gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { throw new Error(gl.getProgramInfoLog(pr)); }
+    } catch (e) {
+      try { console.log('Robot GL disabled: ' + e.message); } catch (e2) {}
+      return null;
+    }
+    gl.useProgram(pr);
+    var U = {};
+    ['uM', 'uVP', 'uNM', 'uMode', 'uBase', 'uTint', 'uCam', 'uPower', 'uGlow', 'uExp', 'uEye', 'uBrow', 'uBars', 'uCamL', 'uHead', 'uMet', 'uHR'].forEach(function (n) {
+      U[n] = gl.getUniformLocation(pr, n);
+    });
+    gl.enableVertexAttribArray(0);
+    gl.enableVertexAttribArray(1);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    var PEARL = [0.90, 0.92, 0.94], GRAPH = [0.17, 0.19, 0.22], DARK = [0.05, 0.06, 0.075];
+
+    function draw(mesh, model, mode, base, glow, met) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vb); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.nb); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ib);
+      gl.uniformMatrix4fv(U.uM, false, new Float32Array(model));
+      gl.uniformMatrix3fv(U.uNM, false, nmat(model));
+      gl.uniform1f(U.uMode, mode);
+      gl.uniform3f(U.uBase, base[0], base[1], base[2]);
+      gl.uniform1f(U.uGlow, glow === undefined ? 1 : glow);
+      gl.uniform1f(U.uMet, met === undefined ? 0.35 : met);
+      gl.drawElements(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // ---------- animation state (smoothed)
+    var E = {
+      hx: 0, hy: 0, open: 1, happy: 0, browA: 0, browY: 0, mix: 0, smile: 0.3,
+      roll: 0, ant: 0, antV: 0, lastYaw: 0, last: 0, bars: [0,0,0,0,0,0,0,0,0], glow: 1, ear: 0,
+      yv: 0, pv: 0, rv: 0, bx: 0
+    };
+    var camPos = [0, 0, 7], vp = ident(), aspect = 1, frame = { hv: 3.5, cy: 0.15 };
+
+    function setSize(w, h) {
+      rc.width = w; rc.height = h; gl.viewport(0, 0, w, h);
+      aspect = w / h;
+      var focus = clamp((aspect - 1.7) / 1.3, 0, 1);
+      var hv = lerp(3.7, 2.55, focus);
+      hv = Math.max(hv, 3.5 / aspect);
+      frame.hv = hv;
+      frame.cy = lerp(0.12, 0.62, focus);
+    }
+
+    function render(t, St, tn) {
+      var dt = clamp(t - E.last, 0.001, 0.05); E.last = t;
+      var st = St.state, age = St.age;
+
+      // --- targets per state
+      var open = 1, happy = 0, browA = 0, browY = 0, mix = 0, smile = 0.30, gx = St.lx, gy = St.ly;
+      var bars = E.bars, i;
+      var lvl = St.level_s, tgtBars = [];
+      if (st === 'idle') {
+        open = 1 + 0.04 * Math.sin(t * 0.8);
+        smile = 0.32;
+        if (Math.sin(t * 0.37) > 0.92) { happy = 0.35; }       // an occasional small smile
+      } else if (st === 'listening') {
+        open = 1.12 + 0.06 * lvl; browY = 0.035; smile = 0.12; mix = clamp(lvl * 3.0, 0, 1);
+        for (i = 0; i < 9; i++) { tgtBars[i] = lvl * (0.45 + 0.55 * Math.abs(Math.sin(t * 7 + i * 1.9))); }
+      } else if (st === 'thinking') {
+        open = 0.66; browA = -0.55; browY = 0.02; smile = 0; mix = 1;
+        gx = Math.sin(t * 1.5) * 0.95; gy = 0.25 + 0.25 * Math.sin(t * 0.9);
+        for (i = 0; i < 9; i++) { tgtBars[i] = 0.06 + 0.34 * Math.max(0, Math.sin(t * 6 - i * 0.75)); }
+      } else {
+        happy = 0.30 + 0.20 * St.mouth; open = 1 - 0.05 * St.mouth; browY = 0.02 + 0.03 * St.mouth; smile = 0.3; mix = 1;
+        var m = St.mouth;
+        for (i = 0; i < 9; i++) {
+          var wv = Math.abs(Math.sin(t * 9 + i * 1.7) * Math.sin(t * 5.3 + i * 0.9 + 1));
+          tgtBars[i] = m * (0.30 + 0.70 * wv);
+        }
+      }
+      if (!tgtBars.length) { for (i = 0; i < 9; i++) { tgtBars[i] = 0; } }
+
+      E.open = damp(E.open, open, 12, dt);
+      E.happy = damp(E.happy, happy, 8, dt);
+      E.browA = damp(E.browA, browA, 8, dt);
+      E.browY = damp(E.browY, browY, 8, dt);
+      E.mix = damp(E.mix, mix, 10, dt);
+      E.smile = damp(E.smile, smile, 6, dt);
+      for (i = 0; i < 9; i++) { bars[i] = damp(bars[i], tgtBars[i], 22, dt); }
+      var blinkOpen = E.open * (1 - St.blink * 0.94);
+
+      // --- head pose: sprung (slight overshoot), the eyes lead and the head follows,
+      //     plus a tiny idle drift so it never looks frozen
+      var wantYaw = (st === 'thinking' ? Math.sin(t * 0.7) * 0.28 : gx * 0.52) +
+        0.030 * Math.sin(t * 0.61 + 1.3) + 0.014 * Math.sin(t * 1.37);
+      var wantPit = (st === 'thinking' ? -0.10 : -gy * 0.26) +
+        0.020 * Math.sin(t * 0.47) + 0.008 * Math.sin(t * 1.1 + 2);
+      if (st === 'speaking') { wantPit += St.mouth * 0.030 * Math.sin(t * 3.1); }
+      if (st === 'listening') { wantPit -= lvl * 0.05; }
+      var wantRoll = (st === 'listening' ? 0.09 : (st === 'thinking' ? -0.06 : Math.sin(t * 0.55) * 0.018));
+      E.yv += ((wantYaw - E.hx) * 44 - E.yv * 11) * dt; E.hx += E.yv * dt;
+      E.pv += ((wantPit - E.hy) * 44 - E.pv * 11) * dt; E.hy += E.pv * dt;
+      E.rv += ((wantRoll - E.roll) * 30 - E.rv * 9) * dt; E.roll += E.rv * dt;
+      E.bx = damp(E.bx, E.hx * 0.18, 2.4, dt);
+      var yawV = (E.hx - E.lastYaw) / dt; E.lastYaw = E.hx;
+      E.antV += (-60 * E.ant - 7 * E.antV - yawV * 2.2) * dt;
+      E.ant += E.antV * dt;
+      E.ant = clamp(E.ant, -0.6, 0.6);
+
+      var rise = ease(age / 1.3);
+      var bob = Math.sin(t * 1.3) * 0.022 + St.mouth * 0.012 * (st === 'speaking' ? 1 : 0);
+      var power = ease((age - 0.55) / 0.9);
+      if (age < 2.4) { power *= 0.82 + 0.18 * Math.sin(t * 38) * Math.sin(t * 7.3); }
+      var exposure = 0.30 + 0.70 * ease(age / 0.9);
+
+      // --- colours
+      var tc = [tn[0] / 255, tn[1] / 255, tn[2] / 255];
+      gl.useProgram(pr);
+      gl.uniform3f(U.uTint, tc[0], tc[1], tc[2]);
+      gl.uniform1f(U.uPower, power);
+      gl.uniform1f(U.uExp, exposure);
+      gl.uniform4f(U.uEye, clamp(gx, -1, 1), clamp(gy, -1, 1), blinkOpen, E.happy);
+      gl.uniform4f(U.uBrow, E.browA, E.browY, E.mix, E.smile);
+      gl.uniform1fv(U.uBars, new Float32Array(bars));
+
+      // --- camera
+      var dist = frame.hv / (2 * Math.tan(0.23));
+      camPos = [0, frame.cy, dist];
+      var view = trans(0, -frame.cy, -dist);
+      vp = mul(persp(0.46, aspect, 0.5, 40), view);
+      gl.uniformMatrix4fv(U.uVP, false, new Float32Array(vp));
+      gl.uniform3f(U.uCam, camPos[0], camPos[1], camPos[2]);
+
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      var root = trans(0, -(1 - rise) * 0.25, 0);
+
+      // --- head group: pivot at the neck
+      var pivot = [0, NECK_Y + 0.02, 0];
+      var rot = mul(rotY(E.hx), mul(rotX(E.hy), rotZ(E.roll)));
+      var head = mul(root, mul(trans(pivot[0], pivot[1] + bob, pivot[2]),
+        mul(rot, trans(-pivot[0], -pivot[1], -pivot[2]))));
+      var hc = mul(head, trans(0, HEAD_Y, 0));
+
+      // head-space data for the shader: light/shadow position, view vector for the visor depth
+      gl.uniformMatrix3fv(U.uHR, false, nmat(hc));
+      gl.uniform3f(U.uHead, hc[12], hc[13], hc[14]);
+      var vx0 = camPos[0] - hc[12], vy0 = camPos[1] - hc[13], vz0 = camPos[2] - hc[14];
+      gl.uniform3f(U.uCamL,
+        hc[0] * vx0 + hc[1] * vy0 + hc[2] * vz0,
+        hc[4] * vx0 + hc[5] * vy0 + hc[6] * vz0,
+        hc[8] * vx0 + hc[9] * vy0 + hc[10] * vz0);
+
+      // --- body: shoulders follow the head a little
+      var bodyM = mul(root, mul(trans(0, COLLAR_Y + bob * 0.3, 0), mul(rotY(E.bx), rotZ(E.roll * 0.25))));
+      draw(M.collar, bodyM, 1, [0.14, 0.16, 0.195], undefined, 0.5);
+      var cz = frontZ(CD, 0, 0.36);
+      draw(M.chest, mul(bodyM, trans(0, 0.36, cz + 0.004)), 3, [0, 0, 0], 0.55 + 0.45 * power);
+      for (i = 0; i < 3; i++) {
+        draw(M.neck, mul(root, trans(0, NECK_Y - 0.12 - i * 0.16 + bob * 0.5, 0)), 1, i === 1 ? [0.08, 0.09, 0.11] : GRAPH, undefined, 0.75);
+      }
+
+      draw(M.shell, hc, 0, PEARL, 0.6 + 0.4 * power);
+      draw(M.bezel, hc, 4, DARK);
+      draw(M.visor, hc, 2, DARK);
+
+      // status LED above the visor
+      var lz = frontZ(HD, 0, 0.63);
+      draw(M.led, mul(hc, trans(0, 0.63, lz + 0.006)), 3, [0, 0, 0], (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(t * (st === 'thinking' ? 8 : 2.2)))) * power);
+
+      // ears
+      var ringGlow = (0.45 + (st === 'listening' ? 1.1 * lvl + 0.35 : 0) + (st === 'speaking' ? 0.5 * St.mouth + 0.2 : 0) + (st === 'thinking' ? 0.35 + 0.3 * Math.sin(t * 7) : 0)) * power;
+      for (var sd = -1; sd <= 1; sd += 2) {
+        var ex = sd * (HD.A + 0.045);
+        var em = mul(hc, mul(trans(ex, -0.02, 0), rotZ(-sd * Math.PI / 2)));
+        draw(M.ear, em, 1, [0.14, 0.16, 0.195], undefined, 0.55);
+        var emc = mul(hc, mul(trans(ex + sd * 0.125, -0.02, 0), rotZ(-sd * Math.PI / 2)));
+        draw(M.earCap, emc, 1, [0.06, 0.07, 0.09], undefined, 0.3);
+        draw(M.earRing, mul(emc, trans(0, 0.012, 0)), 3, [0, 0, 0], ringGlow);
+      }
+
+      // antenna: off-centre, springy
+      var ax = 0.46, ay = HD.B * 0.93 - 0.02;
+      var topY = frontZ; // (kept for clarity, not used)
+      var antBase = mul(hc, trans(ax, ay, -0.02));
+      draw(M.stemBase, antBase, 1, GRAPH, undefined, 0.65);
+      var antM = mul(antBase, mul(rotZ(-0.12 + E.ant), trans(0, 0.30, 0)));
+      draw(M.stem, antM, 1, [0.55, 0.58, 0.62], undefined, 0.95);
+      var tipPulse = st === 'thinking' ? (0.6 + 0.4 * Math.sin(t * 9)) : (0.8 + 0.2 * Math.sin(t * 2.4));
+      draw(M.tip, mul(antM, trans(0, 0.30, 0)), 3, [0, 0, 0], (1.0 + (st === 'speaking' ? 0.5 * St.mouth : 0)) * tipPulse * (0.35 + 0.65 * power));
+    }
+
+    return { canvas: rc, setSize: setSize, render: render, ready: true };
+  })();
+
+  // ================================================================ 2D fallback robot
+  function drawFallbackRobot(t) {
+    var cx = ox + S.lx * 0.05 * u, cy = oy - 0.05 * u + Math.sin(t * 1.3) * 0.01 * u;
+    var w = 1.05 * u * 0.95, h = 0.80 * u * 0.95;
+    ctx.save();
+    // collar
+    ctx.fillStyle = '#212630';
+    ctx.beginPath();
+    ctx.ellipse(ox, oy + 1.05 * u, 1.4 * u, 0.5 * u, 0, 0, 6.2832); ctx.fill();
+    // head
+    var g = ctx.createLinearGradient(cx - w, cy - h, cx + w * 0.8, cy + h);
+    g.addColorStop(0, '#f6f8fb'); g.addColorStop(0.55, '#d9dee5'); g.addColorStop(1, '#9ea8b4');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    if (ctx.roundRect) { ctx.roundRect(cx - w, cy - h, 2 * w, 2 * h, 0.42 * u); } else { ctx.rect(cx - w, cy - h, 2 * w, 2 * h); }
+    ctx.fill();
+    // visor
+    ctx.fillStyle = '#05080b';
+    ctx.beginPath();
+    var vx = 0.78 * u, vy = 0.46 * u * 0.95;
+    if (ctx.roundRect) { ctx.roundRect(cx - vx, cy - vy, 2 * vx, 2 * vy, 0.26 * u); } else { ctx.rect(cx - vx, cy - vy, 2 * vx, 2 * vy); }
+    ctx.fill();
+    // glass: soft diagonal reflection + thin rim
+    var gg = ctx.createLinearGradient(cx - vx, cy - vy, cx + vx * 0.2, cy + vy);
+    gg.addColorStop(0, 'rgba(255,255,255,0.13)'); gg.addColorStop(0.45, 'rgba(255,255,255,0)'); gg.addColorStop(1, 'rgba(255,255,255,0.03)');
+    ctx.fillStyle = gg; ctx.fill();
+    ctx.lineWidth = 1.5 * dpr; ctx.strokeStyle = 'rgba(160,185,210,0.22)'; ctx.stroke();
+    // eyes
+    var open = (st1() === 'thinking' ? 0.66 : 1) * (1 - S.blink * 0.94);
+    ctx.fillStyle = rgba(tint, 1);
+    ctx.shadowColor = rgba(tint, 0.9); ctx.shadowBlur = 14 * dpr;
+    for (var s = -1; s <= 1; s += 2) {
+      var ex = cx + s * 0.36 * u * 0.95 + S.lx * 0.05 * u, ey = cy - 0.07 * u * 0.95 - S.ly * 0.04 * u;
+      var ew = 0.135 * u * 0.95, eh = Math.max(0.01 * u, 0.165 * u * 0.95 * open);
+      ctx.beginPath();
+      if (ctx.roundRect) { ctx.roundRect(ex - ew, ey - eh, 2 * ew, 2 * eh, ew * 0.9); } else { ctx.rect(ex - ew, ey - eh, 2 * ew, 2 * eh); }
+      ctx.fill();
+    }
+    // mouth
+    var my = cy + 0.30 * u * 0.95, n = 9;
+    for (var i = 0; i < n; i++) {
+      var bx = cx + (i - 4) * 0.074 * u * 0.95;
+      var amp = S.state === 'speaking' ? S.mouth * (0.3 + 0.7 * Math.abs(Math.sin(t * 9 + i * 1.7))) : (S.state === 'listening' ? S.level_s * 0.6 : 0);
+      var bh = (0.017 + amp * 0.15) * u * 0.95;
+      ctx.beginPath();
+      if (ctx.roundRect) { ctx.roundRect(bx - 0.024 * u, my - bh, 0.048 * u, 2 * bh, 0.024 * u); } else { ctx.rect(bx - 0.024 * u, my - bh, 0.048 * u, 2 * bh); }
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  function st1() { return S.state; }
+
+  // ================================================================ backdrop (2D layer)
+  function drawBackdrop(t, power) {
+    var cx = ox, cy = oy - 0.1 * u;
+    var lvl = S.level_s;
+    var g = ctx.createRadialGradient(cx, cy, u * 0.2, cx, cy, u * 1.5);
+    g.addColorStop(0, 'rgba(255,244,232,' + ((0.20 + lvl * 0.16) * power) + ')');
+    g.addColorStop(1, 'rgba(255,244,232,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, cy, u * 1.5, 0, 6.2832); ctx.fill();
+
+    if (S.state === 'listening' || S.state === 'speaking') {
+      ctx.lineWidth = 1.4 * dpr;
+      for (var k = 0; k < 3; k++) {
+        var ph = ((t * 0.55 + k / 3) % 1);
+        ctx.strokeStyle = 'rgba(255,255,255,' + ((1 - ph) * 0.38 * power) + ')';
+        ctx.beginPath(); ctx.arc(cx, cy, u * (0.95 + ph * 0.55), 0, 6.2832); ctx.stroke();
+      }
+    }
+    if (S.state === 'thinking') {
+      ctx.save();
+      ctx.translate(cx, cy); ctx.rotate(t * 1.4);
+      ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(255,255,255,' + (0.7 * power) + ')';
+      ctx.lineCap = 'round';
+      for (var q = 0; q < 3; q++) {
+        ctx.beginPath(); ctx.arc(0, 0, u * 0.9, q * 2.094, q * 2.094 + 0.55); ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // ================================================================ WebGL post pass
+  // The 2D canvas is the source. Here it is uploaded as a texture, the glowing
+  // parts are blurred (bloom), and everything is composited over the studio
+  // backdrop. The backdrop edge colour equals IdriciColors.stage: no seam.
+  GL = (function () {
+    var gc = document.getElementById('gl');
+    var gl = null;
+    try {
+      gl = gc.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false });
+    } catch (e) { gl = null; }
+    if (!gl) { return null; }
+
+    var VS = 'attribute vec2 p;varying vec2 v;void main(){v=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}';
+    var HEAD = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nvarying vec2 v;\n';
+
+    // thr=1: keep only saturated, bright pixels (LED eyes, rings, antenna tip)
+    var FS_BLUR = HEAD +
+      'uniform sampler2D t;uniform vec2 d;uniform float thr;' +
+      'vec3 S(vec2 q){vec3 c=texture2D(t,q).rgb;' +
+      'if(thr>.5){float m=max(max(c.r,c.g),c.b),n=min(min(c.r,c.g),c.b);c*=smoothstep(.28,.58,m-n)*step(.55,m);}' +
+      'return c;}' +
+      'void main(){vec3 c=S(v)*0.227027;' +
+      'c+=(S(v+d*1.3846)+S(v-d*1.3846))*0.3162162;' +
+      'c+=(S(v+d*3.2308)+S(v-d*3.2308))*0.0702703;' +
+      'gl_FragColor=vec4(c,1.);}';
+
+    var FS_BG = HEAD +
+      'uniform float t;uniform float pulse;uniform vec3 col;uniform vec2 asp;' +
+      'void main(){' +
+      'vec2 p=(v-vec2(.5,.52))*vec2(asp.x,1.);' +
+      'float spot=exp(-dot(p,p)*1.7);' +
+      'vec3 edge=vec3(0.969,0.604,0.333);' +
+      'vec3 c=edge+vec3(.115,.105,.085)*spot+mix(col,vec3(1.),.7)*(.030+.050*pulse)*spot*spot;' +
+      // a faint floor line under the bust gives the robot something to stand in
+      'float fl=smoothstep(.012,.0,abs(v.y-.10));' +
+      'c+=vec3(1.,.93,.86)*fl*.07*(1.-smoothstep(.0,.55,abs(p.x)));' +
+      'gl_FragColor=vec4(c,1.);}';
+
+    var FS_FINAL = HEAD +
+      'uniform sampler2D s,b,b1,b2,b3;uniform float pulse;uniform float t;uniform vec2 px;' +
+      'void main(){' +
+      'vec4 s0=texture2D(s,v);' +
+      'vec3 bg=texture2D(b,v).rgb;' +
+      'vec3 bloom=texture2D(b1,v).rgb*.55+texture2D(b2,v).rgb*.65+texture2D(b3,v).rgb*.75;' +
+      'vec3 c=bg*(1.-s0.a)+s0.rgb+bloom*(.60+.55*pulse);' +
+      'c+=(fract(sin(dot(v*px+t,vec2(12.9898,78.233)))*43758.5453)-.5)*.012;' +
+      'gl_FragColor=vec4(c,1.);}';
+
+    function sh(type, src) {
+      var o = gl.createShader(type);
+      gl.shaderSource(o, src); gl.compileShader(o);
+      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { throw new Error(gl.getShaderInfoLog(o)); }
+      return o;
+    }
+    function prog(fs) {
+      var pr = gl.createProgram();
+      gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS));
+      gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+      gl.bindAttribLocation(pr, 0, 'p');
+      gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { throw new Error(gl.getProgramInfoLog(pr)); }
+      var U = {};
+      pr.u = function (name) {
+        if (!(name in U)) { U[name] = gl.getUniformLocation(pr, name); }
+        return U[name];
+      };
+      return pr;
+    }
+
+    var pBlur, pBg, pFin;
+    try {
+      pBlur = prog(FS_BLUR); pBg = prog(FS_BG); pFin = prog(FS_FINAL);
+    } catch (e) {
+      try { console.log('GL disabled: ' + e.message); } catch (e2) {}
+      return null;
+    }
+
+    var buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    function tex(w, h) {
+      var t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (w) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); }
+      return t;
+    }
+    function rt(w, h) {
+      var t = tex(w, h), f = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      return { t: t, f: f, w: w, h: h };
+    }
+
+    var srcTex = tex(0, 0);
+    var bgRT = null, tmp = [], lvl = [];
+    var cw = 0, ch = 0, lost = false;
+
+    function size(W, H) {
+      gc.width = W; gc.height = H; cw = W; ch = H;
+      bgRT = rt(Math.max(2, W >> 2), Math.max(2, H >> 2));
+      tmp = []; lvl = [];
+      for (var i = 0; i < 3; i++) {
+        var w = Math.max(2, W >> (i + 1)), h = Math.max(2, H >> (i + 1));
+        tmp.push(rt(w, h)); lvl.push(rt(w, h));
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    function pass(pr, target, w, h, binds, setup) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.f : null);
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(pr);
+      for (var i = 0; i < binds.length; i++) {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, binds[i][0]);
+        gl.uniform1i(pr.u(binds[i][1]), i);
+      }
+      setup(pr);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    gc.addEventListener('webglcontextlost', function (e) {
+      e.preventDefault(); lost = true;
+      document.body.classList.remove('gl');
+    });
+
+    function render(t, col, pulse) {
+      if (lost || !cw) { return; }
+      var c = [col[0] / 255, col[1] / 255, col[2] / 255];
+
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+
+      pass(pBg, bgRT, bgRT.w, bgRT.h, [], function (pr) {
+        gl.uniform1f(pr.u('t'), t); gl.uniform1f(pr.u('pulse'), pulse);
+        gl.uniform3f(pr.u('col'), c[0], c[1], c[2]);
+        gl.uniform2f(pr.u('asp'), cw / ch, 1);
+      });
+
+      var input = srcTex, iw = cw, ih = ch;
+      for (var i = 0; i < 3; i++) {
+        var T = tmp[i], L = lvl[i];
+        var first = i === 0;
+        pass(pBlur, T, T.w, T.h, [[input, 't']], function (pr) {
+          gl.uniform2f(pr.u('d'), 2.0 / iw, 0); gl.uniform1f(pr.u('thr'), first ? 1 : 0);
+        });
+        pass(pBlur, L, L.w, L.h, [[T.t, 't']], function (pr) {
+          gl.uniform2f(pr.u('d'), 0, 2.0 / T.h); gl.uniform1f(pr.u('thr'), 0);
+        });
+        input = L.t; iw = L.w; ih = L.h;
+      }
+
+      pass(pFin, null, cw, ch,
+        [[srcTex, 's'], [bgRT.t, 'b'], [lvl[0].t, 'b1'], [lvl[1].t, 'b2'], [lvl[2].t, 'b3']],
+        function (pr) {
+          gl.uniform1f(pr.u('pulse'), pulse);
+          gl.uniform1f(pr.u('t'), t % 100);
+          gl.uniform2f(pr.u('px'), cw, ch);
+        });
+    }
+
+    document.body.classList.add('gl');
+    return { size: size, render: render };
+  })();
+
+  // ================================================================ main loop
+  var last = performance.now();
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (document.hidden) { last = now; return; }
+    try {
+      var raw = now - last;
+      var dt = Math.min(0.05, Math.max(0.001, raw / 1000));
+      last = now;
+      if (perf.skip > 0) { perf.skip--; } else {
+        perf.acc += Math.min(raw, 100); perf.n++;
+        if (perf.n >= 90) {                                  // ~1.5 s window
+          if (perf.acc / perf.n > 34 && dprCap > 1.0) { dprCap = Math.max(1.0, dprCap * 0.8); W = 0; }
+          perf.acc = 0; perf.n = 0;
+        }
+      }
+      resize();
+      if (!W) { return; }
+
+      S.age += dt; S.t += dt;
+      var t = S.t;
+
+      var k = 1 - Math.exp(-6 * dt);
+      for (var i = 0; i < 3; i++) { tint[i] = lerp(tint[i], tintTarget[i], k); }
+
+      // gaze: follow lookAt, otherwise wander gently
+      var idle = (now - S.lookStamp) > 2500;
+      var tx = idle ? Math.sin(t * 0.45) * 0.30 : S.look.x;
+      var ty = idle ? Math.sin(t * 0.31 + 1) * 0.12 : S.look.y;
+      S.sacT -= dt;
+      if (S.sacT < 0) {
+        S.sacT = 0.5 + Math.random() * 1.6;
+        S.sacX = (Math.random() - 0.5) * (idle ? 0.10 : 0.05);
+        S.sacY = (Math.random() - 0.5) * (idle ? 0.06 : 0.03);
+      }
+      tx = clamp(tx + S.sacX, -1, 1); ty = clamp(ty + S.sacY, -1, 1);
+      if (S.blinkCool <= 0 && Math.abs(tx - S.lx) + Math.abs(ty - S.ly) > 0.9) {
+        S.nextBlink = Math.min(S.nextBlink, 0.06); S.blinkCool = 1.5;           // blink on a big glance
+      }
+      var lk = 1 - Math.exp(-9 * dt);
+      S.lx = lerp(S.lx, tx, lk); S.ly = lerp(S.ly, ty, lk);
+
+      // blink
+      S.nextBlink -= dt;
+      S.blinkCool -= dt;
+      if (S.nextBlink < 0) {
+        S.blinkT = 0.17;
+        S.nextBlink = Math.random() < 0.18 ? 0.24 : 2.2 + Math.random() * 3.2;   // sometimes a double blink
+      }
+      if (S.blinkT > 0) {
+        S.blinkT -= dt;
+        var bp = 1 - clamp(S.blinkT / 0.17, 0, 1);
+        S.blink = bp < 0.36 ? ease(bp / 0.36) : 1 - ease((bp - 0.36) / 0.64);   // closes fast, opens slower
+      } else { S.blink = 0; }
+
+      // loudness + mouth
+      S.level_s = lerp(S.level_s, S.state === 'listening' ? S.level : 0, 1 - Math.exp(-14 * dt));
+      var mt = 0;
+      if (S.state === 'speaking') {
+        mt = 0.18 + 0.82 * Math.abs(Math.sin(t * 9.0) * Math.sin(t * 5.3 + 1.0) * (0.6 + 0.4 * Math.sin(t * 2.1)));
+      } else if (S.state === 'listening') {
+        mt = S.level_s * 0.18;
+      }
+      S.mouth = lerp(S.mouth, mt, 1 - Math.exp(-20 * dt));
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.clearRect(0, 0, W, H);
+      if (!GL) { ctx.fillStyle = '#F79A55'; ctx.fillRect(0, 0, W, H); }
+
+      var power = ease((S.age - 0.4) / 1.0);
+      drawBackdrop(t, power);
+
+      if (ROBOT) {
+        ROBOT.render(t, S, tint);
+        ctx.drawImage(ROBOT.canvas, 0, 0, W, H);
+      } else {
+        drawFallbackRobot(t);
+      }
+
+      if (GL) {
+        var pulse = clamp(Math.max(S.level_s * 1.4, S.state === 'speaking' ? S.mouth * 0.7 : 0, S.state === 'thinking' ? 0.25 + 0.15 * Math.sin(t * 3) : 0), 0, 1);
+        GL.render(t, tint, pulse);
+      }
+    } catch (e) {
+      // never let a drawing error freeze the page or crash the app
+    }
+  }
+
+  window.avatar = {
+    ready: true,
+    setState: function (name) {
+      if (!Object.prototype.hasOwnProperty.call(COLORS, name)) { return; }
+      S.state = name;
+      tintTarget = COLORS[name].slice();
+    },
+    setLevel: function (v) { S.level = clamp(Number(v) || 0, 0, 1); },
+    lookAt: function (x, y) {
+      S.look.x = clamp(Number(x) || 0, -1, 1);
+      S.look.y = clamp(Number(y) || 0, -1, 1);
+      S.lookStamp = performance.now();
+    },
+    replay: function () { S.age = 0; }
+  };
+
+
+  // ---------- pointer + camera tracking (hand + face, on-device) ----------
+  function onPointer(e) {
+    var x = (e.clientX / window.innerWidth) * 2 - 1;
+    var y = -((e.clientY / window.innerHeight) * 2 - 1);
+    window.avatar.lookAt(x, y);
+  }
+  window.addEventListener('pointermove', onPointer, { passive: true });
+  window.addEventListener('pointerdown', onPointer, { passive: true });
+
+  // ---------- camera tracking (hand + face, on-device) ----------
+  var MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  var MODEL_BASE = 'https://storage.googleapis.com/mediapipe-models/';
+  var FACE_MODEL = MODEL_BASE +
+      'face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+  var HAND_MODEL = MODEL_BASE +
+      'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+  var cam = document.getElementById('cam');
+  var preview = document.getElementById('preview');
+  var pctx = preview.getContext('2d');
+
+  var track = {
+    wantOn: false,
+    running: false,
+    starting: false,
+    stream: null,
+    face: null,
+    hand: null,
+    raf: 0,
+    lastRun: 0,
+    lastTime: -1,
+    n: 0,
+    handStamp: -1e9,
+    presence: ''
+  };
+
+  function notify(msg) {
+    try {
+      if (window.Tracker && window.Tracker.postMessage) {
+        window.Tracker.postMessage(String(msg));
+      }
+    } catch (e) { /* the page also works outside Flutter */ }
+  }
+
+  function setPresence(p) {
+    if (p !== track.presence) {
+      track.presence = p;
+      notify('seen:' + p);
+    }
+  }
+
+  // Selfie frames are not mirrored: someone on the user's right appears on
+  // the left of the image, so x is flipped. y is flipped too (up = +1).
+  function aim(p, gain) {
+    window.avatar.lookAt(
+      clamp((0.5 - p.x) * 2 * gain, -1, 1),
+      clamp((0.5 - p.y) * 2 * gain, -1, 1)
+    );
+  }
+
+  async function loadModels() {
+    var vision = await import(MP_BASE + '/vision_bundle.mjs');
+    var files = await vision.FilesetResolver.forVisionTasks(MP_BASE + '/wasm');
+
+    async function make(Cls, model, extra) {
+      var opts = Object.assign({
+        baseOptions: { modelAssetPath: model, delegate: 'GPU' },
+        runningMode: 'VIDEO'
+      }, extra);
+      try {
+        return await Cls.createFromOptions(files, opts);
+      } catch (e) {
+        // some WebViews have no usable GPU delegate; fall back to the CPU
+        opts.baseOptions.delegate = 'CPU';
+        return await Cls.createFromOptions(files, opts);
+      }
+    }
+
+    track.hand = await make(vision.HandLandmarker, HAND_MODEL, { numHands: 1 });
+    track.face = await make(vision.FaceLandmarker, FACE_MODEL, { numFaces: 1 });
+  }
+
+  function drawPreview(hand, face) {
+    var cw = preview.width, ch = preview.height;
+    var vw = cam.videoWidth, vh = cam.videoHeight;
+    if (!vw || !vh) { return; }
+    var s = Math.max(cw / vw, ch / vh);
+    var ox = (cw - vw * s) / 2, oy = (ch - vh * s) / 2;
+    pctx.drawImage(cam, ox, oy, vw * s, vh * s);
+
+    function dot(p, r, color) {
+      pctx.beginPath();
+      pctx.arc(p.x * vw * s + ox, p.y * vh * s + oy, r, 0, Math.PI * 2);
+      pctx.fillStyle = color;
+      pctx.fill();
+    }
+    if (hand) {
+      for (var i = 0; i < hand.length; i++) {
+        dot(hand[i], i === 9 ? 5 : 2.5, i === 9 ? '#ffd166' : '#6f86ff');
+      }
+    }
+    if (face) { dot(face[1], 4, '#6ee7ff'); }
+  }
+
+  function tick() {
+    if (!track.running) { return; }
+    track.raf = requestAnimationFrame(tick);
+
+    var now = performance.now();
+    // ~20 detections per second, and only for new camera frames
+    if (cam.readyState < 2 || now - track.lastRun < 50 ||
+        cam.currentTime === track.lastTime) { return; }
+    track.lastRun = now;
+    track.lastTime = cam.currentTime;
+    track.n++;
+
+    var hand = null, face = null;
+    try {
+      var hr = track.hand.detectForVideo(cam, now);
+      if (hr && hr.landmarks && hr.landmarks.length) { hand = hr.landmarks[0]; }
+
+      // the face is only needed when no hand is visible; run it every
+      // other frame to keep the phone cool
+      if (!hand && track.n % 2 === 0) {
+        var fr = track.face.detectForVideo(cam, now);
+        if (fr && fr.faceLandmarks && fr.faceLandmarks.length) {
+          face = fr.faceLandmarks[0];
+        }
+      }
+    } catch (e) {
+      return; // skip a bad frame
+    }
+
+    if (hand) {
+      track.handStamp = now;
+      S.seenStamp = now;
+      aim(hand[9], 1.7);           // landmark 9 = middle of the palm
+      setPresence('hand');
+    } else if (face) {
+      S.seenStamp = now;
+      aim(face[1], 1.4);           // landmark 1 = tip of the nose
+      setPresence('face');
+    } else if (now - track.handStamp > 500 &&
+               now - S.seenStamp > 800 && track.n % 2 === 0) {
+      setPresence('none');
+    }
+
+    drawPreview(hand, face);
+  }
+
+  function stopTracking(silent) {
+    track.wantOn = false;
+    track.running = false;
+    cancelAnimationFrame(track.raf);
+    if (track.stream) {
+      track.stream.getTracks().forEach(function (tr) { tr.stop(); });
+      track.stream = null;
+    }
+    cam.srcObject = null;
+    preview.style.display = 'none';
+    track.presence = '';
+    if (!silent) { notify('stopped'); }
+  }
+
+  async function startTracking() {
+    if (track.running || track.starting) { return; }
+    track.starting = true;
+    track.wantOn = true;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw { name: 'CameraUnsupported' };
+      }
+      notify('loading');
+
+      // models first, so the camera light only turns on when we can use it
+      if (!track.hand || !track.face) { await loadModels(); }
+      if (!track.wantOn) { return; }
+
+      var stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 480 },
+          height: { ideal: 640 }
+        },
+        audio: false
+      });
+      if (!track.wantOn) {
+        stream.getTracks().forEach(function (tr) { tr.stop(); });
+        return;
+      }
+
+      cam.srcObject = stream;
+      await cam.play();
+      track.stream = stream;
+      track.running = true;
+      track.lastTime = -1;
+      preview.style.display = 'block';
+      notify('started');
+      tick();
+    } catch (e) {
+      stopTracking(true);
+      var name = (e && (e.name || e.message)) || 'unknown';
+      notify('error:' + name);
+    } finally {
+      track.starting = false;
+    }
+  }
+
+  window.avatar.startTracking = function () { startTracking(); };
+  window.avatar.stopTracking = function () { stopTracking(false); };
+
+  // One still frame for the AI: a small JPEG (longest side 512 px) as bare
+  // base64, or '' when the camera is off. Flutter reads the return value.
+  window.avatar.captureFrame = function () {
+    try {
+      if (!track.running || !cam.videoWidth || !cam.videoHeight) { return ''; }
+      var scale = Math.min(1, 512 / Math.max(cam.videoWidth, cam.videoHeight));
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(cam.videoWidth * scale));
+      c.height = Math.max(1, Math.round(cam.videoHeight * scale));
+      c.getContext('2d').drawImage(cam, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.7).split(',')[1] || '';
+    } catch (e) {
+      return '';
+    }
+  };
+  window.addEventListener('pagehide', function () { stopTracking(true); });
+
+  if (/[?&]skip/.test(location.search)) { S.age = 6; }
+  window.addEventListener('resize', resize);
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
