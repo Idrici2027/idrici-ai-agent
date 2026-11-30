@@ -2479,7 +2479,7 @@ SECTION_KEYS = (
     "equations", "applications", "advantages", "disadvantages",
     "comparisons", "key_terms", "pitfalls",
 )
-REQUIRED_KEYS = ("definition", "steps")
+REQUIRED_KEYS = ("definition",)  # "steps" لا ينطبق على المفاهيم غير الخوارزمية (مثل agent ai)
 MAX_SECTION_CHARS = 3000
 MAX_ITEMS = 12
 
@@ -2518,6 +2518,12 @@ def section_grounding(section_text: str, cited_texts: list[str]) -> tuple[float,
     src: set[str] = set()
     for t in cited_texts:
         src |= _content_words(t)
+    # قسم عربي مبني على مصدر لاتيني (أو العكس): لا تتقاطع الكلمات لغوياً،
+    # فالاستدلال المعجمي غير قابل للتطبيق ولا يجوز إسقاط القسم بسببه.
+    def _arabic(ws: set[str]) -> bool:
+        return sum(1 for w in ws if re.search(r"[\u0600-\u06FF]", w)) * 2 > len(ws)
+    if src and _arabic(words) != _arabic(src):
+        return 1.0, 0
     return len(words & src) / len(words), len(words)
 
 
