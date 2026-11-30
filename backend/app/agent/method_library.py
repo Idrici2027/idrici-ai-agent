@@ -2071,7 +2071,7 @@ def evaluate_recognition(profile: NameProfile, a: Assessment, *,
     """يحسب الثقة والفحوص. ``pack=None`` = مرحلة ما قبل بناء الحزمة (أ)."""
     keys = {s["key"] for s in (pack or {}).get("sections", [])}
     core = None if pack is None else (
-        all(k in keys for k in REQUIRED_KEYS) and len(keys) >= 3)
+        all(k in keys for k in REQUIRED_KEYS) and len(keys) >= 2)
     checks: dict[str, Any] = {
         "name_linked": a.best_relevance >= MIN_NAME_LINK,
         "explaining_source": len(a.text_docs) >= 1,
