@@ -43,6 +43,33 @@ jobs:
         working-directory: android_app
         run: flutter create --platforms=android --project-name idrici_ai .
 
+      - name: Add runtime media permissions
+        working-directory: android_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text(encoding='utf-8')
+
+          permissions = [
+              'android.permission.CAMERA',
+              'android.permission.RECORD_AUDIO',
+          ]
+
+          for permission in permissions:
+              tag = f'<uses-permission android:name="{permission}" />'
+              if tag not in s:
+                  s = s.replace(
+                      '<application',
+                      tag + '\n    <application',
+                      1
+                  )
+
+          p.write_text(s, encoding='utf-8')
+          print('Added CAMERA and RECORD_AUDIO permissions.')
+          PY
+
       - name: Install dependencies
         working-directory: android_app
         run: flutter pub get
