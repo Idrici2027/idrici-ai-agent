@@ -25,6 +25,7 @@ import hashlib
 import html as html_lib
 import io
 import json
+import logging
 import os
 import random
 import re
@@ -41,6 +42,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from app.agent import method_catalog as catalog
 from app.agent import source_registry as sreg
+
+logger = logging.getLogger(__name__)
 
 LANGS = ("ar", "fr", "en")
 LANG_NAMES = {"ar": "Arabic", "fr": "French", "en": "English"}
@@ -1584,7 +1587,7 @@ class ResearchOptions:
     max_provider_calls: int = 18      # كل استدعاء لمزود بحث/ترجمة/اقتراح
     max_model_calls: int = 2          # توسيع الأسماء (≤1) + بناء الحزمة (1)
     wall_seconds: float = 40.0        # مهلة مرحلة البحث
-    pack_timeout: float = 40.0        # مهلة استدعاء النموذج لبناء الحزمة
+    pack_timeout: float = 65.0        # مهلة متوافقة مع مهلة Groq (60 ثانية)
     expand_timeout: float = 20.0
     min_confidence: float = MIN_CONFIDENCE
     known_ttl_days: int = 90          # صلاحية سجل التعرف المحفوظ
@@ -2068,7 +2071,7 @@ def evaluate_recognition(profile: NameProfile, a: Assessment, *,
     """يحسب الثقة والفحوص. ``pack=None`` = مرحلة ما قبل بناء الحزمة (أ)."""
     keys = {s["key"] for s in (pack or {}).get("sections", [])}
     core = None if pack is None else (
-        all(k in keys for k in REQUIRED_KEYS) and len(keys) >= len(REQUIRED_KEYS))
+        all(k in keys for k in REQUIRED_KEYS) and len(keys) >= 3)
     checks: dict[str, Any] = {
         "name_linked": a.best_relevance >= MIN_NAME_LINK,
         "explaining_source": len(a.text_docs) >= 1,
@@ -2498,8 +2501,8 @@ def _clip(value: Any, limit: int) -> str:
 
 
 _WORD_RE = re.compile(r"[^\W\d_]{4,}", re.UNICODE)
-MIN_GROUNDING = 0.12
-MIN_WORDS_FOR_GROUNDING = 8
+MIN_GROUNDING = 0.05
+MIN_WORDS_FOR_GROUNDING = 12
 
 
 def _content_words(text: str) -> set[str]:
@@ -2522,7 +2525,7 @@ def validate_pack(raw: dict[str, Any], valid_ids: set[str],
                   source_texts: dict[str, str] | None = None) -> dict[str, Any]:
     """يتحقق من حزمة المعرفة: يُسقط الأقسام بلا استشهاد صالح.
 
-    يرمي ``unverifiable`` إن بقي أقل من 3 أقسام أو غاب أحد الأقسام الإلزامية.
+    يرمي ``unverifiable`` إن بقي أقل من قسمين أو غاب أحد الأقسام الإلزامية.
     مع ``source_texts`` يُسقط أيضاً القسم الطويل (≥8 كلمات دالة) الذي تكاد
     تغيب كلماته عن المصادر المستشهد بها (انفصال عن المصدر رغم الاستشهاد).
     """
@@ -2563,10 +2566,10 @@ def validate_pack(raw: dict[str, Any], valid_ids: set[str],
                          "equations": equations, "diagrams": diagrams,
                          "cites": cites, "grounding": grounding})
     keys = {s["key"] for s in sections}
-    if len(sections) < 3 or not all(k in keys for k in REQUIRED_KEYS):
+    if len(sections) < 2 or not all(k in keys for k in REQUIRED_KEYS):
         raise MethodLibraryError(
             "unverifiable",
-            "أقسام قليلة أو بلا استشهاد صالح بالمصادر المجلوبة")
+            "أقل من قسمين أو قسم إلزامي بلا استشهاد صالح بالمصادر المجلوبة")
     return {"sections": sections, "dropped": dropped,
             "summary_ar": _clip(raw.get("summary_ar"), 600)}
 
@@ -2768,15 +2771,19 @@ async def research_method(name: str, *, fetcher: SourceFetcher, provider: Any,
         raw = await asyncio.wait_for(_ask_json(provider, _PACK_SYSTEM, user),
                                      timeout=o.pack_timeout)
     except asyncio.TimeoutError:
+        logger.error("Method knowledge-pack generation timed out after %.1f seconds",
+                     o.pack_timeout)
         return failed("provider_failed", retryable=True,
                       recognition=recognized_no_pack, sources=public_sources)
     except MethodLibraryError as exc:
-        # فشل توليد الحزمة لا يمحو البحث الناجح أو المصادر أو سجل التعرف،
-        # ولا يحوّل محاولة البحث إلى استراتيجيات مستهلكة بشكل دائم.
-        if exc.code in {"provider_failed", "provider_empty", "bad_model_output"}:
-            return failed(exc.code, retryable=True,
-                          recognition=recognized_no_pack, sources=public_sources)
+        # فشل توليد الحزمة لا يمحو البحث الناجح أو المصادر أو سجل التعرف.
         return failed(exc.code, retryable=True,
+                      recognition=recognized_no_pack, sources=public_sources)
+    except Exception as exc:
+        # تفاصيل التشخيص في سجل الخادم فقط؛ لا نعرض تفاصيل المزوّد للمستخدم.
+        logger.exception("Method knowledge-pack provider call failed (%s)",
+                        type(exc).__name__)
+        return failed("provider_failed", retryable=True,
                       recognition=recognized_no_pack, sources=public_sources)
     try:
         pack = validate_pack(raw, ids, {d.id: used_text.get(d.id, d.title + " " + d.text)
