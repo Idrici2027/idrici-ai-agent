@@ -25,6 +25,7 @@ import hashlib
 import html as html_lib
 import io
 import json
+import logging
 import os
 import random
 import re
@@ -41,6 +42,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from app.agent import method_catalog as catalog
 from app.agent import source_registry as sreg
+
+logger = logging.getLogger(__name__)
 
 LANGS = ("ar", "fr", "en")
 LANG_NAMES = {"ar": "Arabic", "fr": "French", "en": "English"}
@@ -1584,7 +1587,7 @@ class ResearchOptions:
     max_provider_calls: int = 18      # كل استدعاء لمزود بحث/ترجمة/اقتراح
     max_model_calls: int = 2          # توسيع الأسماء (≤1) + بناء الحزمة (1)
     wall_seconds: float = 40.0        # مهلة مرحلة البحث
-    pack_timeout: float = 40.0        # مهلة استدعاء النموذج لبناء الحزمة
+    pack_timeout: float = 65.0        # مهلة متوافقة مع مهلة Groq (60 ثانية)
     expand_timeout: float = 20.0
     min_confidence: float = MIN_CONFIDENCE
     known_ttl_days: int = 90          # صلاحية سجل التعرف المحفوظ
@@ -2768,15 +2771,19 @@ async def research_method(name: str, *, fetcher: SourceFetcher, provider: Any,
         raw = await asyncio.wait_for(_ask_json(provider, _PACK_SYSTEM, user),
                                      timeout=o.pack_timeout)
     except asyncio.TimeoutError:
+        logger.error("Method knowledge-pack generation timed out after %.1f seconds",
+                     o.pack_timeout)
         return failed("provider_failed", retryable=True,
                       recognition=recognized_no_pack, sources=public_sources)
     except MethodLibraryError as exc:
-        # فشل توليد الحزمة لا يمحو البحث الناجح أو المصادر أو سجل التعرف،
-        # ولا يحوّل محاولة البحث إلى استراتيجيات مستهلكة بشكل دائم.
-        if exc.code in {"provider_failed", "provider_empty", "bad_model_output"}:
-            return failed(exc.code, retryable=True,
-                          recognition=recognized_no_pack, sources=public_sources)
+        # فشل توليد الحزمة لا يمحو البحث الناجح أو المصادر أو سجل التعرف.
         return failed(exc.code, retryable=True,
+                      recognition=recognized_no_pack, sources=public_sources)
+    except Exception as exc:
+        # تفاصيل التشخيص في سجل الخادم فقط؛ لا نعرض تفاصيل المزوّد للمستخدم.
+        logger.exception("Method knowledge-pack provider call failed (%s)",
+                        type(exc).__name__)
+        return failed("provider_failed", retryable=True,
                       recognition=recognized_no_pack, sources=public_sources)
     try:
         pack = validate_pack(raw, ids, {d.id: used_text.get(d.id, d.title + " " + d.text)
