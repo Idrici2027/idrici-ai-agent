@@ -1,11 +1,9 @@
-
 import 'package:flutter/material.dart';
-
 import '../chat_api.dart';
 import '../idrici_design.dart';
 import '../idrici_icons.dart';
-import '../learning/learning_hub.dart';
-import '../learning/dialogue_learning.dart';
+import 'learning/learning_hub.dart';
+import 'learning/dialogue_learning.dart';
 
 /// شاشة حوار مستقل تقوده Idrici مع النموذج الخلفي.
 class DialogueScreen extends StatefulWidget {
