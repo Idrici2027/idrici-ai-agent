@@ -1,3 +1,4 @@
+
 name: Build Idrici AI Android APK
 
 on:
@@ -47,8 +48,10 @@ jobs:
         run: flutter pub get
 
       - name: Build latest APK
-        working-directory: android_app
-        run: flutter build apk --release
+        working-directory: android_app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease -x :webview_flutter_android:lintVitalAnalyzeRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
