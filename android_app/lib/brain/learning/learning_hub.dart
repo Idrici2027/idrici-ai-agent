@@ -1,7 +1,11 @@
+import '../brain_search.dart';
+import '../brain_storage.dart';
 import '../conversation_learning.dart';
 import '../deferred_learning_queue.dart';
 import '../deferred_learning_sync.dart';
 import '../experience_learning.dart';
+import '../experience_repository.dart';
+import '../knowledge_repository.dart';
 import '../learning_log_reader.dart';
 import '../local_learning_state.dart';
 
@@ -9,19 +13,13 @@ import '../local_learning_state.dart';
 ///
 /// يربط بين الأجزاء الموجودة دون إنشاء نظام موازٍ ولا جدول جديد:
 ///
-///  * [LocalLearningState] — إعداد التعلم التلقائي المحلي (C4)، يُقرأ من الجهاز
-///    دون اتصال بالخادم.
-///  * [ConversationLearningCoordinator] — التعلم من كل دور محادثة (B125)، سياسة
-///    EXTRACT: يُحفظ ما يُستخلص فقط ولا تُحفظ المحادثة.
-///  * [ExperienceLearningEngine] — التعلم من التجارب المنفذة (B80)، الدروس تُحفظ
-///    في المعرفة (type `lesson`) مربوطة بأصلها.
-///  * [DeferredLearningQueue] / [DeferredLearningSync] — الأسئلة التي عجز العقل
-///    المحلي عنها، تُسجّل محلياً وتُرسل للخادم بموافقة مستقلة (C5A / C5B4).
-///  * [LearningLogReader] — قراءة أحداث التعلم المشتقة من المعرفة والتجارب
-///    والمهارات الموجودة (قراءة فقط).
+///  * [LocalLearningState] — إعداد التعلم التلقائي المحلي.
+///  * [ConversationLearningCoordinator] — التعلم من أدوار المحادثة.
+///  * [ExperienceLearningEngine] — التعلم من التجارب.
+///  * [DeferredLearningQueue] / [DeferredLearningSync] — التعلم المؤجل.
+///  * [LearningLogReader] — قراءة سجل التعلم من البيانات الموجودة.
 ///
-/// كل المعاملات تُمرّر إلى الأجزاء الموجودة كما هي؛ لا يُنسخ شيء ولا يُنشأ
-/// مستودع جديد ولا جدول جديد.
+/// لا ينشئ قاعدة بيانات أو مستودعات موازية.
 class LearningHub {
   LearningHub({
     required BrainStorage storage,
@@ -48,9 +46,9 @@ class LearningHub {
             ),
         _experienceLearning = experienceLearning ??
             ExperienceLearningEngine(
-              experiences: ExperienceRepository(_storage.database),
-              knowledge: KnowledgeRepository(_storage.database),
-              search: BrainSearchService(_storage.database),
+              experiences: ExperienceRepository(storage.database),
+              knowledge: KnowledgeRepository(storage.database),
+              search: BrainSearchService(storage.database),
             ),
         _deferredQueue = deferredQueue ?? DeferredLearningQueue(),
         _deferredSync = deferredSync,
@@ -59,47 +57,34 @@ class LearningHub {
 
   final BrainStorage _storage;
 
-  /// إعداد التعلم التلقائي المحلي (يُقرأ من الجهاز، لا يلزم اتصال).
   final Future<bool> Function() isAutoLearnEnabled;
 
-  /// لقطة الخادم للمقارنة (ذكريات، تجارب، مهارات كنصوص فقط).
   final Future<ServerLearningSnapshot> Function() readServerSnapshot;
 
-  /// إرسال عناصر التعلم المؤجلة إلى الخادم.
-  final Future<Map<String, dynamic>> Function(List<Map<String, Object?>> items)
-      sendDeferredItems;
+  final Future<Map<String, dynamic>> Function(
+      List<Map<String, Object?>> items) sendDeferredItems;
 
-  /// السجل المحلي للعناصر بانتظار مطابقة الخادم.
   final LocalLearningState? localState;
 
-  /// منسق التعلم من المحادثة (يُنشأ تلقائياً إن لم يُمرّر).
   final ConversationLearningCoordinator _conversationLearner;
 
-  /// محرك التعلم من التجارب (يُنشأ تلقائياً إن لم يُمرّر).
   final ExperienceLearningEngine _experienceLearning;
 
-  /// قائمة التعلم المؤجلة (تُنشأ تلقائياً إن لم تُمرّر).
   final DeferredLearningQueue _deferredQueue;
 
-  /// مزامنة التعلم المؤجلة (قد تكون null إن لم تُمرّر).
   final DeferredLearningSync? _deferredSync;
 
-  /// قارئ سجل التعلم (يُنشأ تلقائياً إن لم يُمرّر).
   final LearningLogReader _learningReader;
 
-  /// السجل المحلي المُنشأ داخلياً إن لم يُمرّر.
   final LocalLearningState _localState;
 
-  /// مهلة الانتظار قبل قراءة لقطة الخادم.
   final Duration serverGrace;
 
-  /// مهلة قراءة لقطة الخادم.
   final Duration serverReadTimeout;
 
   // ----------------------------------------------------------------- learn
 
-  /// يتعلّم من دور محادثة واحد (رسالة المستخدم ورد الوكيل).
-  /// لا يُنفّذ إلا إذا كان التعلم التلقائي المحلي فعّالاً.
+  /// يتعلم من دور محادثة واحد.
   Future<ConversationLearningReport> learnFromTurn({
     required String conversationId,
     required int turnIndex,
@@ -114,7 +99,7 @@ class LearningHub {
     );
   }
 
-  /// هل التعلم التلقائي المحلي فعّال الآن؟
+  /// هل التعلم التلقائي المحلي فعّال؟
   Future<bool> autoLearnEnabled() async {
     try {
       return await isAutoLearnEnabled();
@@ -123,49 +108,69 @@ class LearningHub {
     }
   }
 
-  /// هل وُضِع إعداد محلي صريح للتعلم التلقائي؟
+  /// هل يوجد إعداد صريح للتعلم التلقائي؟
   Future<bool> hasAutoLearnSetting() async {
     return _localState.hasAutoLearnSetting();
   }
 
   // --------------------------------------------------------------- deferred
 
-  /// يسجّل سؤالاً مؤجلاً (عجز العقل المحلي عن الإجابة عنه).
+  /// يسجل سؤالاً مؤجلاً مع سياقه المحلي.
   Future<void> recordDeferred({
     required String question,
     required String context,
     required DeferredLearningReason reason,
     required String conversationId,
   }) async {
-    final enabled = await autoLearnEnabled();
-    if (!enabled) return;
+    if (!await autoLearnEnabled()) return;
+
+    final cleanQuestion = question.trim();
+    if (cleanQuestion.isEmpty) return;
+
+    final terms = cleanQuestion
+        .split(RegExp(r'\s+'))
+        .where((term) => term.isNotEmpty)
+        .toList(growable: false);
+
     await _deferredQueue.record(
-      question: question,
-      context: context,
-      reason: reason,
-      conversationId: conversationId,
+      DeferredLearningCandidate(
+        question: cleanQuestion,
+        conversationId: conversationId,
+        reason: reason,
+        terms: terms,
+        omitted: const <String, int>{},
+        retrievalSkip: null,
+        recent: context.trim().isEmpty
+            ? const <DeferredContextTurn>[]
+            : <DeferredContextTurn>[
+                DeferredContextTurn('context', context.trim()),
+              ],
+        serverOutcome: DeferredServerOutcome.failed,
+      ),
     );
   }
 
   /// عدد العناصر المؤجلة بانتظار المزامنة.
   Future<int> deferredPendingCount() async {
-    return _deferredQueue.pendingCount;
+    return _deferredQueue.count();
   }
 
-  /// مزامنة العناصر المؤجلة مع الخادم (يتطلب [sendDeferredItems] وموافقة).
-  Future<Map<String, dynamic>>? syncDeferred() {
+  /// مزامنة العناصر المؤجلة مع الخادم.
+  ///
+  /// تعيد null إذا لم تكن خدمة المزامنة موصولة.
+  Future<DeferredSyncReport>? syncDeferred() {
     if (_deferredSync == null) return null;
     return _deferredSync!.sync();
   }
 
   // ---------------------------------------------------------------------- log
 
-  /// يحمل أحداث سجل التعلم (المعرفة، التجارب، المهارات).
+  /// يحمل أحداث سجل التعلم.
   Future<LearningLogSnapshot> loadLearningLog() async {
     return _learningReader.load();
   }
 
-  /// يُفلتر أحداث السجل حسب النوع والنص والتاريخ.
+  /// يفلتر أحداث السجل حسب النوع والنص والتاريخ.
   static List<LearningEvent> filterLearningEvents({
     required List<LearningEvent> events,
     LearningEventKind? kind,
@@ -173,21 +178,30 @@ class LearningHub {
     DateTime? from,
     DateTime? to,
   }) {
-    return LearningLogReader.filter(events,
-        kind: kind, query: query, from: from, to: to);
+    return LearningLogReader.filter(
+      events,
+      kind: kind,
+      query: query,
+      from: from,
+      to: to,
+    );
   }
 
   // ------------------------------------------------------------------- stats
 
-  /// إحصائيات تعلّم مجمعة لعرضها في لوحة الحصيلة.
+  /// إحصائيات التعلم المجمعة.
   Future<LearningStats> stats() async {
     final snapshot = await loadLearningLog();
     final events = snapshot.events;
     final pending = await deferredPendingCount();
     final autoLearn = await autoLearnEnabled();
 
-    int newInfo = 0, corrections = 0, experiences = 0, newSkills = 0,
-        skillUpdates = 0;
+    int newInfo = 0;
+    int corrections = 0;
+    int experiences = 0;
+    int newSkills = 0;
+    int skillUpdates = 0;
+
     for (final e in events) {
       switch (e.kind) {
         case LearningEventKind.newInfo:
@@ -217,7 +231,7 @@ class LearningHub {
   }
 }
 
-/// إحصائيات التعلم المجمعة للوحة الحصيلة.
+/// إحصائيات التعلم المجمعة.
 class LearningStats {
   const LearningStats({
     required this.totalEvents,
@@ -241,12 +255,12 @@ class LearningStats {
   final bool autoLearnEnabled;
   final bool truncated;
 
-  /// جميع الأحداث التي تمثل معرفة جديدة أو دروساً.
+  /// مجموع أحداث المعرفة الجديدة والتصحيحات.
   int get knowledgeItems => newInfo + corrections;
 
-  /// جميع الأحداث التي تمثل مهارات.
+  /// مجموع أحداث المهارات.
   int get skillItems => newSkills + skillUpdates;
 
-  /// هل هناك أي تعلّم مسجل؟
+  /// هل يوجد تعلم مسجل؟
   bool get hasAnyLearning => totalEvents > 0;
 }
