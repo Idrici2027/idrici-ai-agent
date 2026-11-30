@@ -431,3 +431,30 @@ def test_model_expansion_is_hypothesis_only():
     # دون تفعيل الخيار لا يُستدعى النموذج عند غياب المصادر
     out2, p2 = go("qsmooth", Web(), provider=ScriptedProvider(expand))
     assert out2["status"] == "failed" and p2.calls == []
+
+
+def test_model_expansion_keeps_reserved_strategy_slot(monkeypatch):
+    """لا تمنع الاستراتيجيات الخمس السابقة الوصول إلى آخر ملاذ النموذجي."""
+    expand = {"canonical": "unknown smoothing", "synonyms": ["unknown smooth"],
+              "authors": [], "domain": "statistics"}
+    provider = ScriptedProvider(expand)
+    seen = []
+    original = ml._run_strategy
+
+    async def run_without_results(st, sid):
+        seen.append(sid)
+        if sid == "model_expansion":
+            return await original(st, sid)
+        st._log(sid, [], "no_results")
+        return ml.assess_sources(st.profile.texts, [])
+
+    monkeypatch.setattr(ml, "_run_strategy", run_without_results)
+    out, _ = go(
+        "Zorblax smoothing", Web(), provider=provider,
+        options=ml.ResearchOptions(allow_model_expansion=True, max_strategies=6),
+    )
+
+    assert seen[-1] == "model_expansion"
+    assert len(seen) == 6
+    assert len(provider.calls) == 1
+    assert out["status"] == "failed"  # لا مصادر فعلية؛ فرضية النموذج ليست دليلاً
