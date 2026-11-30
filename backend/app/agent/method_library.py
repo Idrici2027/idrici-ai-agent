@@ -2758,17 +2758,26 @@ async def research_method(name: str, *, fetcher: SourceFetcher, provider: Any,
         "scatter/curve={series:[{name,points:[[x,y]]}],x_label,y_label}, "
         "bars={labels:[str],values:[num]}."
     )
-    try:
-        raw = await asyncio.wait_for(_ask_json(provider, _PACK_SYSTEM, user),
-                                     timeout=o.pack_timeout)
-    except asyncio.TimeoutError:
-        raise MethodLibraryError("provider_failed", "انتهت مهلة النموذج") from None
     ids = {d.id for d in a.text_docs}
     public_sources = [{**d.to_public(True), **(
         {"excerpt": used_text.get(d.id, "")[len(d.title) + 1:][:400]} if d.kind else {})}
         for d in a.text_docs]
     recognized_no_pack = make_recognition(
         profile, a, st, strategy=strategy_used, evaluation=ev_a, pack_built=False, now=now)
+    try:
+        raw = await asyncio.wait_for(_ask_json(provider, _PACK_SYSTEM, user),
+                                     timeout=o.pack_timeout)
+    except asyncio.TimeoutError:
+        return failed("provider_failed", retryable=True,
+                      recognition=recognized_no_pack, sources=public_sources)
+    except MethodLibraryError as exc:
+        # فشل توليد الحزمة لا يمحو البحث الناجح أو المصادر أو سجل التعرف،
+        # ولا يحوّل محاولة البحث إلى استراتيجيات مستهلكة بشكل دائم.
+        if exc.code in {"provider_failed", "provider_empty", "bad_model_output"}:
+            return failed(exc.code, retryable=True,
+                          recognition=recognized_no_pack, sources=public_sources)
+        return failed(exc.code, retryable=True,
+                      recognition=recognized_no_pack, sources=public_sources)
     try:
         pack = validate_pack(raw, ids, {d.id: used_text.get(d.id, d.title + " " + d.text)
                                         for d in a.text_docs})
