@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -35,6 +37,21 @@ class VoiceService {
   bool _sttReady = false;
   List<LocaleName>? _locales;
 
+  // Listening-session guard. Some recognizers (seen on Android 13) can stay
+  // in "listening" forever without delivering a result, a status or an error.
+  // These limits only end a session that is truly silent/stuck; a normal
+  // session is ended by the recognizer itself well before they fire.
+  static const Duration _hardLimit = Duration(seconds: 45); // > listenFor
+  static const Duration _idleLimit = Duration(seconds: 12);
+  static const Duration _stopGrace = Duration(seconds: 3);
+  static const Duration _localesLimit = Duration(seconds: 4);
+  static const double _speechLevel = 0.3;
+
+  Timer? _hardTimer;
+  Timer? _idleTimer;
+  Timer? _stopTimer;
+  void Function()? _onSessionTimeout;
+
   bool get isListening => _stt.isListening;
 
   /// Prepares speech recognition (asks for the microphone permission the
@@ -47,8 +64,14 @@ class VoiceService {
 
     try {
       _sttReady = await _stt.initialize(
-        onStatus: onStatus,
-        onError: (error) => onError(error.errorMsg),
+        onStatus: (status) {
+          if (status == 'done') _clearWatch();
+          onStatus(status);
+        },
+        onError: (error) {
+          _clearWatch();
+          onError(error.errorMsg);
+        },
       );
     } catch (_) {
       _sttReady = false;
@@ -57,7 +80,14 @@ class VoiceService {
   }
 
   Future<String?> _resolveLocale(String wanted) async {
-    _locales ??= await _stt.locales();
+    if (_locales == null || _locales!.isEmpty) {
+      try {
+        _locales = await _stt.locales().timeout(_localesLimit);
+      } catch (_) {
+        _locales = null;
+        return null; // let the device pick its default
+      }
+    }
     final locales = _locales!;
 
     String norm(String id) => id.replaceAll('-', '_').toLowerCase();
@@ -84,22 +114,31 @@ class VoiceService {
     required VoiceLanguage language,
     required SpeechTextCallback onText,
     void Function(double level)? onLevel,
+    void Function()? onSessionTimeout,
   }) async {
+    // Armed first, so that even a stuck locale lookup or start is covered.
+    _armWatch(onSessionTimeout);
+
     final locale = await _resolveLocale(language.sttLocale);
 
     await _stt.listen(
       onResult: (SpeechRecognitionResult result) {
+        if (result.finalResult) {
+          _clearWatch();
+        } else if (result.recognizedWords.isNotEmpty) {
+          _touch();
+        }
         onText(result.recognizedWords, result.finalResult);
       },
       localeId: locale,
       listenFor: const Duration(seconds: 40),
       pauseFor: const Duration(seconds: 3),
-      onSoundLevelChange: onLevel == null
-          ? null
-          : (double level) {
-              // Android reports roughly -2..10 dB.
-              onLevel(((level + 2) / 12).clamp(0.0, 1.0).toDouble());
-            },
+      onSoundLevelChange: (double level) {
+        // Android reports roughly -2..10 dB.
+        final normalized = ((level + 2) / 12).clamp(0.0, 1.0).toDouble();
+        if (normalized > _speechLevel) _touch();
+        if (onLevel != null) onLevel(normalized);
+      },
       listenOptions: SpeechListenOptions(
         partialResults: true,
         cancelOnError: true,
@@ -108,13 +147,53 @@ class VoiceService {
     );
   }
 
+  void _armWatch(void Function()? onTimeout) {
+    _clearWatch();
+    _onSessionTimeout = onTimeout;
+    _hardTimer = Timer(_hardLimit, _forceEnd);
+    _idleTimer = Timer(_idleLimit, _forceEnd);
+  }
+
+  /// Called on real activity (words or loud sound): the user is still talking.
+  void _touch() {
+    if (_hardTimer == null) return;
+    _idleTimer?.cancel();
+    _idleTimer = Timer(_idleLimit, _forceEnd);
+  }
+
+  void _clearWatch() {
+    _hardTimer?.cancel();
+    _idleTimer?.cancel();
+    _stopTimer?.cancel();
+    _hardTimer = null;
+    _idleTimer = null;
+    _stopTimer = null;
+    _onSessionTimeout = null;
+  }
+
+  /// Releases a recognizer that did not end by itself and tells the UI, which
+  /// still holds any partial text that was heard.
+  Future<void> _forceEnd() async {
+    final callback = _onSessionTimeout;
+    _clearWatch();
+    try {
+      await _stt.cancel();
+    } catch (_) {}
+    callback?.call();
+  }
+
   Future<void> stopListening() async {
+    // stop() should deliver the final result; if nothing comes back, the
+    // session is released instead of staying stuck.
+    _stopTimer?.cancel();
+    _stopTimer = Timer(_stopGrace, _forceEnd);
     try {
       await _stt.stop();
     } catch (_) {}
   }
 
   Future<void> cancelListening() async {
+    _clearWatch();
     try {
       await _stt.cancel();
     } catch (_) {}

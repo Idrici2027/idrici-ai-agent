@@ -396,6 +396,7 @@ class _HomeScreenState extends State<HomeScreen>
   String _heard = '';
   String _partial = '';
   bool _submitted = false;
+  Timer? _statusGrace;
 
   VoiceLanguage get _language => voiceLanguages[_languageIndex];
 
@@ -714,6 +715,7 @@ class _HomeScreenState extends State<HomeScreen>
     _avatar.tracking.removeListener(_onTrackingChanged);
     _avatar.stopTracking();
     _avatar.dispose();
+    _statusGrace?.cancel();
     unawaited(_voice.dispose());
     _input.dispose();
     _scroll.dispose();
@@ -839,6 +841,14 @@ class _HomeScreenState extends State<HomeScreen>
       return;
     }
 
+    // A session left over from before would make this one fail or hang. Done
+    // while idle, so its late status events are ignored.
+    if (_voice.isListening) {
+      await _voice.cancelListening();
+      if (!mounted || _state != AgentState.idle) return;
+    }
+
+    _statusGrace?.cancel();
     _heard = '';
     _submitted = false;
     if (mounted) setState(() => _partial = '');
@@ -854,8 +864,10 @@ class _HomeScreenState extends State<HomeScreen>
           if (isFinal) _submitHeard();
         },
         onLevel: _avatar.setLevel,
+        onSessionTimeout: _onSpeechStuck,
       );
     } catch (_) {
+      _statusGrace?.cancel();
       _setAgent(AgentState.idle);
       _showSnack('تعذر بدء الاستماع.');
     }
@@ -863,8 +875,26 @@ class _HomeScreenState extends State<HomeScreen>
 
   void _onSpeechStatus(String status) {
     if (!mounted || _state != AgentState.listening) return;
-    if (status == 'done' || status == 'notListening') {
+    if (status == 'done') {
       _submitHeard();
+    } else if (status == 'notListening') {
+      // On some devices this arrives just before the final result: give it a
+      // moment instead of dropping it. A final result submits at once.
+      _statusGrace?.cancel();
+      _statusGrace = Timer(const Duration(milliseconds: 1200), () {
+        if (mounted && _state == AgentState.listening) _submitHeard();
+      });
+    }
+  }
+
+  /// The recognizer neither finished nor failed (stuck session). It was already
+  /// released by VoiceService; keep whatever was heard.
+  void _onSpeechStuck() {
+    if (!mounted || _state != AgentState.listening) return;
+    final hadText = _heard.trim().isNotEmpty;
+    _submitHeard();
+    if (!hadText) {
+      _showSnack('لم يصلني صوت. حاول مرة أخرى.');
     }
   }
 
@@ -874,11 +904,21 @@ class _HomeScreenState extends State<HomeScreen>
     final quiet = message == 'error_no_match' ||
         message == 'error_speech_timeout';
 
+    // Keep text that was already heard instead of losing it with the error.
+    final hadText = _heard.trim().isNotEmpty;
+    if (hadText) {
+      _submitHeard();
+      return;
+    }
+
+    _statusGrace?.cancel();
     _submitted = true;
     if (mounted) setState(() => _partial = '');
     _setAgent(AgentState.idle);
 
     if (!quiet) {
+      // Make sure the recognizer is released so the next press starts clean.
+      unawaited(_voice.cancelListening());
       _showSnack('تعذر التعرف على الصوت ($message).');
     }
   }
@@ -886,6 +926,7 @@ class _HomeScreenState extends State<HomeScreen>
   void _submitHeard() {
     if (_submitted) return;
     _submitted = true;
+    _statusGrace?.cancel();
 
     final text = _heard.trim();
     if (mounted) setState(() => _partial = '');
