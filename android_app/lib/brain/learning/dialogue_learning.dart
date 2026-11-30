@@ -1,6 +1,5 @@
 import 'dart:async';
-
-import '../chat_api.dart';
+import '../../chat_api.dart';
 import '../conversation_learning.dart';
 import 'learning_hub.dart';
 
