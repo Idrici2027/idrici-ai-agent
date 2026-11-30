@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""B131: فحص ملف APK الناتج بعد بناء حقيقي (لا يبني ولا يثبّت شيئاً).
+"""فحص APK الناتج فعلياً قبل رفعه إلى المستخدم.
 
-الاستعمال:  python3 tools/verify_apk.py path/to/app-release.apk
+الاستعمال: python3 tools/verify_apk.py path/to/app-release.apk
 
-ما يفحصه (من ملف APK نفسه):
-  * الملف zip سليم وغير تالف (testzip)؛
-  * يحوي classes.dex وlibflutter.so وlibapp.so؛
-  * يحوي أصول الأفاتار (avatar.html وavatar3d.bundle.js) داخل flutter_assets؛
-  * تحذير (لا فشل) إن لم توجد مكتبة .so باسم sqlite؛
-  * (C7) فشل إن وُجدت مكتبة أصلية مخزَّنة بلا ضغط (لن تُستخرج عند النقل إلى SD)؛
-  * مع aapt2 (إن وُجد في Android SDK): minSdkVersion <= 27 (Android 8.1)،
-    الأذونات المتوقعة، ومعماريات الشيفرة الأصلية.
+الفحوص:
+  * سلامة APK ووجود Flutter/Dart runtime؛
+  * وجود الأفاتار الحالي وملفات نموذج إدريسي المعلنة في pubspec.yaml؛
+  * وجود طبقة Kotlin الأصلية لقناة SAF؛
+  * ضغط المكتبات الأصلية حتى يستطيع Android استخراجها عند التثبيت/النقل؛
+  * عبر aapt2: الأيقونة، minSdk، الصلاحيات، استعلام خدمة التعرف على الكلام،
+    ومعمارية armeabi-v7a المتوافقة مع أجهزة Android 32-bit؛
+  * عبر apksigner: التحقق من توقيع APK.
 
-حدود صريحة: هذا فحص ساكن لمحتوى الملف. نجاحه لا يعني أن التطبيق ثُبّت أو
-عمل على أي هاتف. بلا aapt2 تُتخطّى فحوص الـmanifest ويُطبع ذلك بوضوح.
-رمز الخروج: 0 كل الفحوص المنفّذة نجحت، 1 فشل فحص، 2 خطأ استعمال.
+هذا فحص ساكن للحزمة، ولا يثبت تثبيتها أو تشغيلها على هاتف فعلي.
 """
 import glob
 import os
@@ -31,6 +29,12 @@ EXPECTED_PERMISSIONS = {
     "android.permission.MODIFY_AUDIO_SETTINGS",
     "android.permission.CAMERA",
 }
+EXPECTED_ASSETS = (
+    "assets/flutter_assets/assets/avatar/avatar.html",
+    "assets/flutter_assets/assets/model/idrisi_lm.idrisi",
+    "assets/flutter_assets/assets/model/idrisi_vocab.json",
+    "assets/flutter_assets/assets/model/idrisi_template_words.json",
+)
 
 fails, skipped = [], []
 
@@ -41,39 +45,57 @@ def check(ok, msg):
         fails.append(msg)
 
 
-def find_aapt2():
-    found = shutil.which("aapt2")
+def find_sdk_tool(name):
+    found = shutil.which(name)
     if found:
         return found
     roots = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT")]
+    candidates = []
     for root in filter(None, roots):
-        hits = sorted(glob.glob(os.path.join(root, "build-tools", "*", "aapt2")))
-        if hits:
-            return hits[-1]
-    return None
+        candidates.extend(glob.glob(os.path.join(root, "build-tools", "*", name)))
+    if not candidates:
+        return None
+
+    def version_key(path):
+        version = path.split(os.sep)[-2]
+        return tuple(int(part) for part in re.findall(r"\d+", version)) or (0,)
+
+    return max(candidates, key=version_key)
 
 
 def parse_badging(text):
-    """Pure function (unit-testable): extracts the facts we check."""
-    info = {"permissions": set(), "abis": set()}
-    m = re.search(r"^sdkVersion:'(\d+)'", text, re.M)
-    info["minSdk"] = int(m.group(1)) if m else None
-    m = re.search(r"^targetSdkVersion:'(\d+)'", text, re.M)
-    info["targetSdk"] = int(m.group(1)) if m else None
-    m = re.search(r"^package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'", text, re.M)
-    info["package"] = m.groups() if m else None
-    info["permissions"] = set(re.findall(r"^uses-permission: name='([^']+)'", text, re.M))
-    m = re.search(r"^native-code:(.*)$", text, re.M)
-    if m:
-        info["abis"] = set(re.findall(r"'([^']+)'", m.group(1)))
+    """استخراج حقائق aapt2 من دون الاعتماد على ترتيب الأسطر."""
+    info = {"permissions": set(), "abis": set(), "icons": []}
+    match = re.search(r"^sdkVersion:'(\d+)'", text, re.M)
+    info["minSdk"] = int(match.group(1)) if match else None
+    match = re.search(r"^targetSdkVersion:'(\d+)'", text, re.M)
+    info["targetSdk"] = int(match.group(1)) if match else None
+    match = re.search(
+        r"^package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'",
+        text,
+        re.M,
+    )
+    info["package"] = match.groups() if match else None
+    info["permissions"] = set(
+        re.findall(r"^uses-permission: name='([^']+)'", text, re.M)
+    )
+    match = re.search(r"^native-code:(.*)$", text, re.M)
+    if match:
+        info["abis"] = set(re.findall(r"'([^']+)'", match.group(1)))
+    info["icons"] = re.findall(
+        r"^application-icon(?:-\d+)?:\s*'([^']+)'", text, re.M
+    )
     return info
 
 
 def stored_native_libs(infos):
-    """Pure function (unit-testable): lib/*/*.so entries stored WITHOUT compression."""
+    """المكتبات الأصلية المخزنة بلا ضغط داخل APK."""
     return sorted(
-        i.filename for i in infos
-        if i.filename.startswith("lib/") and i.filename.endswith(".so") and i.compress_type == zipfile.ZIP_STORED
+        item.filename
+        for item in infos
+        if item.filename.startswith("lib/")
+        and item.filename.endswith(".so")
+        and item.compress_type == zipfile.ZIP_STORED
     )
 
 
@@ -81,68 +103,135 @@ def main(argv):
     if len(argv) != 2:
         print(__doc__)
         return 2
+
     apk = argv[1]
     if not os.path.isfile(apk):
-        print(f"ERROR: الملف غير موجود: {apk}", file=sys.stderr)
+        print(f"ERROR: ملف APK غير موجود: {apk}", file=sys.stderr)
         return 2
+
     print(f"APK: {apk} ({os.path.getsize(apk)} bytes)")
-    check(os.path.getsize(apk) > 1_000_000, "حجم الملف أكبر من 1MB (APK فارغ أو ناقص خلاف ذلك)")
+    check(os.path.getsize(apk) > 1_000_000, "حجم APK أكبر من 1MB")
+
     try:
-        z = zipfile.ZipFile(apk)
+        archive = zipfile.ZipFile(apk)
     except zipfile.BadZipFile:
-        check(False, "الملف zip صالح")
+        check(False, "APK أرشيف ZIP صالح")
         return 1
-    with z:
-        check(z.testzip() is None, "كل مدخلات zip سليمة (testzip)")
-        names = z.namelist()
+
+    with archive:
+        check(archive.testzip() is None, "سلامة جميع مدخلات APK")
+        names = archive.namelist()
         check("classes.dex" in names, "classes.dex موجود")
         check("AndroidManifest.xml" in names, "AndroidManifest.xml موجود")
-        check(any(n.endswith("/libflutter.so") for n in names), "libflutter.so موجود")
-        check(any(n.endswith("/libapp.so") for n in names), "libapp.so (شيفرة Dart المترجمة) موجود")
-        # اسم مكتبة SQLite الأصلية لم يُتحقق منه ببناء حقيقي: تحذير فقط، لا فشل.
-        if not any("sqlite" in n.lower() and n.endswith(".so") for n in names):
-            print("WARN لا توجد مكتبة .so باسم sqlite في الحزمة؛ راجع يدوياً (اسمها لم يُتحقق منه)")
-        check("assets/flutter_assets/assets/avatar/avatar.html" in names, "avatar.html داخل الحزمة")
-        check(
-            "assets/flutter_assets/assets/avatar/avatar3d.bundle.js" in names,
-            "avatar3d.bundle.js داخل الحزمة (يُبنى بـnpm في CI)",
-        )
-        check(any(n.startswith("META-INF/") for n in names), "الحزمة موقَّعة (META-INF موجود)")
-        # C7: المكتبات الأصلية يجب أن تكون مضغوطة (تُستخرج عند التثبيت/النقل إلى SD).
-        # المخزَّنة بلا ضغط تُحمَّل مباشرة من مسار الـAPK، وهو ما يتعطّل بعد النقل إلى SD.
-        stored = stored_native_libs(z.infolist())
-        check(not stored, "المكتبات الأصلية مضغوطة/مستخرجة لا مخزَّنة داخل الـAPK (النقل إلى SD)"
-              + (f" — المخزَّنة: {stored[:3]}" if stored else ""))
-        zip_abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/") and n.count("/") >= 2})
-        print("INFO معماريات lib/ في الحزمة:", zip_abis)
+        check(any(name.endswith("/libflutter.so") for name in names), "libflutter.so موجود")
+        check(any(name.endswith("/libapp.so") for name in names), "libapp.so موجود")
 
-    aapt2 = find_aapt2()
+        for asset in EXPECTED_ASSETS:
+            check(asset in names, f"أصل التطبيق موجود: {asset.rsplit('/', 1)[-1]}")
+
+        dex_names = [name for name in names if name.endswith(".dex")]
+        dex_data = [archive.read(name) for name in dex_names]
+        check(
+            any(b"SafChannelHandler" in data for data in dex_data),
+            "طبقة Kotlin الأصلية SAF مدمجة في DEX",
+        )
+
+        sqlite_libs = [
+            name for name in names
+            if "sqlite" in name.lower() and name.endswith(".so")
+        ]
+        if sqlite_libs:
+            print("INFO مكتبة SQLite الأصلية:", sqlite_libs)
+        else:
+            print("WARN لم يُعثر على اسم مكتبة SQLite واضح داخل APK.")
+
+        stored = stored_native_libs(archive.infolist())
+        check(
+            not stored,
+            "المكتبات الأصلية ليست مخزنة بلا ضغط"
+            + (f" — أمثلة: {stored[:3]}" if stored else ""),
+        )
+
+        zip_abis = sorted({
+            name.split("/")[1]
+            for name in names
+            if name.startswith("lib/") and name.count("/") >= 2
+        })
+        print("INFO معماريات المكتبات:", zip_abis)
+        check("armeabi-v7a" in zip_abis, "معمارية armeabi-v7a موجودة داخل APK")
+
+    aapt2 = find_sdk_tool("aapt2")
     if not aapt2:
         skipped.append("aapt2 غير متوفر")
-        print("SKIP فحوص الـmanifest (minSdk والأذونات): aapt2 غير موجود. لم تُفحص.")
+        print("SKIP فحوص Manifest وlauncher icon: aapt2 غير متوفر.")
     else:
-        r = subprocess.run([aapt2, "dump", "badging", apk], capture_output=True, text=True)
-        if r.returncode != 0:
-            check(False, f"aapt2 dump badging نجح: {r.stderr.strip()[:200]}")
+        badging = subprocess.run(
+            [aapt2, "dump", "badging", apk],
+            capture_output=True,
+            text=True,
+        )
+        if badging.returncode != 0:
+            check(False, f"aapt2 dump badging: {badging.stderr.strip()[:240]}")
         else:
-            info = parse_badging(r.stdout)
-            print("INFO الحزمة:", info["package"], "| minSdk:", info["minSdk"], "| targetSdk:", info["targetSdk"])
+            info = parse_badging(badging.stdout)
+            print(
+                "INFO الحزمة:", info["package"],
+                "| minSdk:", info["minSdk"],
+                "| targetSdk:", info["targetSdk"],
+            )
+            check(info["package"] is not None, "هوية الحزمة وإصدارها مقروءان")
+            check(bool(info["icons"]), "أيقونة Launcher مسجلة داخل APK")
             check(info["minSdk"] is not None, "minSdkVersion مقروء")
             if info["minSdk"] is not None:
-                check(info["minSdk"] <= MAX_MIN_SDK, f"minSdkVersion={info['minSdk']} ≤ {MAX_MIN_SDK} (Android 8.1)")
+                check(
+                    info["minSdk"] <= MAX_MIN_SDK,
+                    f"minSdkVersion={info['minSdk']} متوافق مع Android 8.1",
+                )
+
             missing = EXPECTED_PERMISSIONS - info["permissions"]
-            check(not missing, f"الأذونات المتوقعة موجودة (الناقص: {sorted(missing)})")
-            # armeabi-v7a: بعض هواتف Samsung J7 تعمل بنظام 32 بت؛ لم يُتحقق من هاتف المستخدم.
-            if info["abis"]:
-                print("INFO native-code:", sorted(info["abis"]))
-                check("armeabi-v7a" in info["abis"], "armeabi-v7a ضمن المعماريات (هواتف 32 بت)")
+            check(
+                not missing,
+                f"صلاحيات Android المطلوبة موجودة (الناقص: {sorted(missing)})",
+            )
+
+        xmltree = subprocess.run(
+            [aapt2, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"],
+            capture_output=True,
+            text=True,
+        )
+        if xmltree.returncode != 0:
+            check(False, f"aapt2 dump xmltree: {xmltree.stderr.strip()[:240]}")
+        else:
+            check(
+                "android.speech.RecognitionService" in xmltree.stdout,
+                "استعلام خدمة Android Speech Recognition موجود",
+            )
+
+    apksigner = find_sdk_tool("apksigner")
+    if not apksigner:
+        skipped.append("apksigner غير متوفر")
+        print("SKIP التحقق من التوقيع: apksigner غير متوفر.")
+    else:
+        signature = subprocess.run(
+            [apksigner, "verify", "--verbose", apk],
+            capture_output=True,
+            text=True,
+        )
+        check(
+            signature.returncode == 0,
+            "توقيع APK صالح"
+            + (f" — {signature.stderr.strip()[:200]}" if signature.returncode else ""),
+        )
 
     print()
     if fails:
         print(f"RESULT: فشل {len(fails)} فحص")
     else:
-        print("RESULT: كل الفحوص المنفّذة نجحت" + (f" (تُخطّي: {', '.join(skipped)})" if skipped else ""))
-    print("تنبيه: هذا لا يثبت أن التطبيق ثُبّت أو شُغّل على هاتف.")
+        print(
+            "RESULT: نجحت كل الفحوص المنفذة"
+            + (f" (تخطّي: {', '.join(skipped)})" if skipped else "")
+        )
+    print("تنبيه: الفحص الساكن لا يغني عن تثبيت APK وتجربته على الهاتف.")
     return 1 if fails else 0
 
 
