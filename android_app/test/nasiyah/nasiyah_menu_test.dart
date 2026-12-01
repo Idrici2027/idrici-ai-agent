@@ -4,39 +4,56 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:idrici_ai/idrici_icons.dart';
 import 'package:idrici_ai/nasiyah/code_release_downloader.dart';
+import 'package:idrici_ai/nasiyah/manual_zip_loader.dart' show NasiyahPrepared;
 import 'package:idrici_ai/nasiyah/nasiyah_menu.dart';
 
-Widget _host(
-        {NasiyahLoadRunner? runner,
-        NasiyahLoadRunner? update,
-        NasiyahFileSaver? saver}) =>
-    MaterialApp(
-      home: Scaffold(
-          body: Center(
-              child: NasiyahSunButton(
-                  loadRunner: runner, updateRunner: update, fileSaver: saver))),
-    );
+// STATUS: written but NOT executed in the authoring environment (no Flutter/Dart SDK).
 
 const _zipFile = NasiyahOutputFile(
     kind: NasiyahOutputKind.zip,
-    fileName: 'a2.zip',
-    path: '/tmp/none/a2.zip',
+    fileName: 'a3.zip',
+    path: '/tmp/none/a3.zip',
     sizeBytes: 2048);
 const _mdFile = NasiyahOutputFile(
     kind: NasiyahOutputKind.markdown,
-    fileName: 'a2_report.md',
-    path: '/tmp/none/a2_report.md',
+    fileName: 'a3_report.md',
+    path: '/tmp/none/a3_report.md',
     sizeBytes: 512);
+
+Widget _host({
+  NasiyahPrepareRunner? prepare,
+  NasiyahDiscardRunner? discard,
+  NasiyahPreparedDevelopRunner? develop,
+  NasiyahFileSaver? saver,
+}) =>
+    MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: NasiyahSunButton(
+            prepareRunner: prepare ??
+                (_) async => const NasiyahPrepared.ok('ws1', 'my_project.zip', fileCount: 12),
+            discardRunner: discard ?? (_) async => true,
+            developRunner: develop ??
+                (_, __) async => const NasiyahLoadOutcome(
+                    NasiyahLoadStatus.success, 'تم',
+                    artifacts: [_zipFile, _mdFile]),
+            fileSaver: saver,
+          ),
+        ),
+      ),
+    );
 
 Future<void> _open(WidgetTester t) async {
   await t.tap(find.byKey(NasiyahSunButton.buttonKey));
   await t.pumpAndSettle();
 }
 
+ElevatedButton _developButton(WidgetTester t) =>
+    t.widget<ElevatedButton>(find.byKey(NasiyahSunButton.developKey));
+
 void main() {
-  testWidgets('sun icon shows and opens menu with two buttons', (t) async {
+  testWidgets('sun icon opens the panel with the three sections', (t) async {
     await t.pumpWidget(_host());
-    expect(find.byKey(NasiyahSunButton.buttonKey), findsOneWidget);
     expect(
         t
             .widget<IdriciIcon>(find.descendant(
@@ -46,153 +63,145 @@ void main() {
         IdriciIcons.sun);
     await _open(t);
     expect(find.text(nasiyahLoadPreviousLabel), findsOneWidget);
-    expect(find.text(nasiyahUpdateLabel), findsOneWidget);
+    expect(find.text(nasiyahPickZipLabel), findsOneWidget);
+    expect(find.text(nasiyahDevelopLabel), findsOneWidget);
+    expect(find.byKey(NasiyahSunButton.newCodeKey), findsNothing);
   });
 
-  testWidgets('update: no longer a placeholder; success shows ZIP and MD icons',
+  testWidgets('develop is disabled until a ZIP is prepared', (t) async {
+    await t.pumpWidget(_host());
+    await _open(t);
+    expect(_developButton(t).onPressed, isNull);
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
+    await t.pumpAndSettle();
+    expect(_developButton(t).onPressed, isNotNull);
+  });
+
+  testWidgets('prepare: hourglass + real progress, then file name with green check',
       (t) async {
-    final gate = Completer<NasiyahLoadOutcome>();
-    await t.pumpWidget(_host(update: (onProgress) {
-      onProgress(const NasiyahProgress('x', received: 25, total: 100));
+    final gate = Completer<NasiyahPrepared>();
+    await t.pumpWidget(_host(prepare: (onProgress) {
+      onProgress(const NasiyahProgress('جارٍ الاستخراج', received: 25, total: 100));
       return gate.future;
     }));
     await _open(t);
-    await t.tap(find.text(nasiyahUpdateLabel));
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
     await t.pump();
+    expect(find.byIcon(Icons.hourglass_top), findsOneWidget);
+    final bar = t.widget<LinearProgressIndicator>(
+        find.byKey(NasiyahSunButton.prepareProgressKey));
+    expect(bar.value, 0.25);
+    expect(_developButton(t).onPressed, isNull);
+
+    gate.complete(const NasiyahPrepared.ok('ws1', 'my_project.zip', fileCount: 3));
+    await t.pumpAndSettle();
+    expect(find.text('my_project.zip'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsWidgets);
+    expect(find.byKey(NasiyahSunButton.deleteKey), findsOneWidget);
+  });
+
+  testWidgets('prepare failure shows the reason and keeps develop disabled', (t) async {
+    await t.pumpWidget(_host(
+        prepare: (_) async => const NasiyahPrepared.failed(NasiyahLoadOutcome(
+            NasiyahLoadStatus.failed, 'ليس ZIP صالحاً'))));
+    await _open(t);
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
+    await t.pumpAndSettle();
+    expect(find.text('ليس ZIP صالحاً'), findsOneWidget);
+    expect(_developButton(t).onPressed, isNull);
+  });
+
+  testWidgets('delete empties the Nasiyah and re-disables develop', (t) async {
+    String? discarded;
+    await t.pumpWidget(_host(discard: (id) async {
+      discarded = id;
+      return true;
+    }));
+    await _open(t);
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(NasiyahSunButton.deleteKey));
+    await t.pumpAndSettle();
+    expect(discarded, 'ws1');
+    expect(find.byKey(NasiyahSunButton.pickKey), findsOneWidget);
+    expect(_developButton(t).onPressed, isNull);
+  });
+
+  testWidgets('develop shows only real stages; success reveals new-code window',
+      (t) async {
+    final gate = Completer<NasiyahLoadOutcome>();
+    await t.pumpWidget(_host(develop: (_, onProgress) {
+      onProgress(const NasiyahProgress('تحليل',
+          stageFraction: 0.08, stage: 'analysis'));
+      onProgress(const NasiyahProgress('تعديل', stageFraction: 0.4, stage: 'edit'));
+      return gate.future;
+    }));
+    await _open(t);
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(NasiyahSunButton.developKey));
     await t.pump();
-    expect(find.byKey(NasiyahSunButton.progressKey), findsOneWidget);
-    expect(find.text('25%'), findsOneWidget);
-    gate.complete(const NasiyahLoadOutcome(
-        NasiyahLoadStatus.success, 'تم تطبيق تطوير واحد',
+    expect(find.byIcon(Icons.hourglass_top), findsOneWidget); // المرحلة الجارية فقط
+    final bar = t.widget<LinearProgressIndicator>(
+        find.byKey(NasiyahSunButton.developProgressKey));
+    expect(bar.value, 0.4);
+    expect(find.byKey(NasiyahSunButton.newCodeKey), findsNothing);
+
+    gate.complete(const NasiyahLoadOutcome(NasiyahLoadStatus.success, 'تم',
         artifacts: [_zipFile, _mdFile]));
     await t.pumpAndSettle();
-    expect(find.byKey(NasiyahSunButton.progressKey), findsNothing);
-    expect(find.text('تم التطوير بنجاح'), findsOneWidget);
-    expect(find.textContaining('تم تطبيق تطوير واحد'), findsOneWidget);
-    expect(find.byKey(NasiyahSunButton.iconKey(NasiyahOutputKind.zip)),
-        findsOneWidget);
-    expect(find.byKey(NasiyahSunButton.iconKey(NasiyahOutputKind.markdown)),
-        findsOneWidget);
-    expect(
-        t
-            .widget<IdriciIcon>(
-                find.byKey(NasiyahSunButton.iconKey(NasiyahOutputKind.zip)))
-            .svg,
-        IdriciIcons.folderZip);
-    expect(
-        t
-            .widget<IdriciIcon>(find
-                .byKey(NasiyahSunButton.iconKey(NasiyahOutputKind.markdown)))
-            .svg,
-        IdriciIcons.document);
-    expect(find.text('ZIP'), findsOneWidget);
-    expect(find.text('MD'), findsOneWidget);
-    expect(find.text('a2.zip'), findsOneWidget);
-    expect(find.text('a2_report.md'), findsOneWidget);
-    expect(find.byKey(NasiyahSunButton.saveKey(NasiyahOutputKind.zip)),
-        findsOneWidget);
-    expect(find.byKey(NasiyahSunButton.saveKey(NasiyahOutputKind.markdown)),
-        findsOneWidget);
+    expect(find.byKey(NasiyahSunButton.newCodeKey), findsOneWidget);
+    await t.ensureVisible(find.byKey(NasiyahSunButton.newCodeKey));
+    await t.tap(find.byKey(NasiyahSunButton.newCodeKey));
+    await t.pumpAndSettle();
+    expect(find.byKey(NasiyahSunButton.newCodeDialogKey), findsOneWidget);
+    expect(find.byKey(NasiyahSunButton.artifactKey(NasiyahOutputKind.zip)), findsOneWidget);
+    expect(find.byKey(NasiyahSunButton.artifactKey(NasiyahOutputKind.markdown)), findsOneWidget);
+    await t.tap(find.byKey(NasiyahSunButton.backKey));
+    await t.pumpAndSettle();
+    expect(find.byKey(NasiyahSunButton.newCodeDialogKey), findsNothing);
   });
 
-  testWidgets('update: each file is saved to the phone on its own button',
-      (t) async {
-    final saved = <String>[];
+  testWidgets('a skipped stage is not shown as success', (t) async {
     await t.pumpWidget(_host(
-      update: (_) async => const NasiyahLoadOutcome(
-          NasiyahLoadStatus.success, 'تم',
-          artifacts: [_zipFile, _mdFile]),
-      saver: (file) async {
-        saved.add(file.fileName);
-        return file.kind == NasiyahOutputKind.markdown ? 'المجلد ممتلئ' : null;
-      },
-    ));
+        develop: (_, __) async => const NasiyahLoadOutcome(
+            NasiyahLoadStatus.success, 'تم',
+            artifacts: [_zipFile, _mdFile],
+            warnings: ['الاختبارات لم تُنفَّذ'],
+            skippedStages: ['test'])));
     await _open(t);
-    await t.tap(find.text(nasiyahUpdateLabel));
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
     await t.pumpAndSettle();
-
-    await t.tap(find.byKey(NasiyahSunButton.saveKey(NasiyahOutputKind.zip)));
+    await t.tap(find.byKey(NasiyahSunButton.developKey));
     await t.pumpAndSettle();
-    expect(saved, ['a2.zip']);
-    expect(find.text('تم الحفظ إلى الهاتف'), findsOneWidget);
-
-    await t
-        .tap(find.byKey(NasiyahSunButton.saveKey(NasiyahOutputKind.markdown)));
-    await t.pumpAndSettle();
-    expect(saved, ['a2.zip', 'a2_report.md']);
-    expect(find.text('المجلد ممتلئ'), findsOneWidget); // فشل أحدهما لا يلغي الآخر
-    expect(find.text('تم الحفظ إلى الهاتف'), findsOneWidget);
+    expect(find.text('الاختبارات لم تُنفَّذ'), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline), findsOneWidget);
   });
 
-  testWidgets('update: failure and no-development show the message, no files',
+  testWidgets('failure: no new-code button, reason shown, diagnostic MD offered',
       (t) async {
-    for (final status in [
-      NasiyahLoadStatus.failed,
-      NasiyahLoadStatus.noDevelopment
-    ]) {
-      await t.pumpWidget(_host(
-          update: (_) async => NasiyahLoadOutcome(status, 'سبب-${status.name}')));
-      await _open(t);
-      await t.tap(find.text(nasiyahUpdateLabel));
-      await t.pumpAndSettle();
-      expect(find.text('لم يكتمل'), findsOneWidget);
-      expect(find.text('سبب-${status.name}'), findsOneWidget);
-      expect(find.byKey(NasiyahSunButton.iconKey(NasiyahOutputKind.zip)),
-          findsNothing);
-      expect(find.byKey(NasiyahSunButton.iconKey(NasiyahOutputKind.markdown)),
-          findsNothing);
-      await t.tap(find.text('حسناً'));
-      await t.pumpAndSettle();
-    }
-  });
-
-  testWidgets('update: an exception in the runner is reported, not thrown',
-      (t) async {
-    await t.pumpWidget(_host(update: (_) async => throw StateError('boom')));
+    await t.pumpWidget(_host(
+        develop: (_, __) async => const NasiyahLoadOutcome(
+            NasiyahLoadStatus.failed, 'لا نموذج مهيّأ',
+            artifacts: [_mdFile])));
     await _open(t);
-    await t.tap(find.text(nasiyahUpdateLabel));
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
     await t.pumpAndSettle();
-    expect(find.text('لم يكتمل'), findsOneWidget);
-    expect(find.textContaining('boom'), findsOneWidget);
+    await t.tap(find.byKey(NasiyahSunButton.developKey));
+    await t.pumpAndSettle();
+    expect(find.text('لا نموذج مهيّأ'), findsOneWidget);
+    expect(find.byKey(NasiyahSunButton.newCodeKey), findsNothing);
+    expect(find.byKey(NasiyahSunButton.artifactKey(NasiyahOutputKind.markdown)), findsOneWidget);
+    expect(find.byIcon(Icons.cancel), findsWidgets);
   });
 
-  testWidgets('load: shows progress then success message', (t) async {
-    final gate = Completer<NasiyahLoadOutcome>();
-    await t.pumpWidget(_host(runner: (onProgress) {
-      onProgress(const NasiyahProgress('x', received: 50, total: 100));
-      return gate.future;
-    }));
+  testWidgets('develop is not offered again after success', (t) async {
+    await t.pumpWidget(_host());
     await _open(t);
-    await t.tap(find.text(nasiyahLoadPreviousLabel));
-    await t.pump();
-    await t.pump();
-    expect(find.byKey(NasiyahSunButton.progressKey), findsOneWidget);
-    expect(find.text('50%'), findsOneWidget);
-    gate.complete(const NasiyahLoadOutcome(
-        NasiyahLoadStatus.success, 'تم تنزيل الإصدار v1.0.0'));
+    await t.tap(find.byKey(NasiyahSunButton.pickKey));
     await t.pumpAndSettle();
-    expect(find.byKey(NasiyahSunButton.progressKey), findsNothing);
-    expect(find.text('تم بنجاح'), findsOneWidget);
-    expect(find.textContaining('v1.0.0'), findsOneWidget);
-  });
-
-  testWidgets('load: failure and no-stable-release show clear message',
-      (t) async {
-    for (final status in [
-      NasiyahLoadStatus.failed,
-      NasiyahLoadStatus.noStableRelease
-    ]) {
-      await t.pumpWidget(_host(runner: (_) async => NasiyahLoadOutcome(
-          status, status == NasiyahLoadStatus.failed ? 'فشل-س' : 'لا إصدار-س')));
-      await _open(t);
-      await t.tap(find.text(nasiyahLoadPreviousLabel));
-      await t.pumpAndSettle();
-      expect(find.text('لم يكتمل'), findsOneWidget);
-      expect(
-          find.text(status == NasiyahLoadStatus.failed ? 'فشل-س' : 'لا إصدار-س'),
-          findsOneWidget);
-      await t.tap(find.text('حسناً'));
-      await t.pumpAndSettle();
-    }
+    await t.tap(find.byKey(NasiyahSunButton.developKey));
+    await t.pumpAndSettle();
+    expect(_developButton(t).onPressed, isNull);
   });
 }

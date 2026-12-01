@@ -338,6 +338,37 @@ void main() {
       expect((await mgr.open(o.tag!)).value!.changedFiles, isEmpty);
     });
 
+    test('no test tools + allowUnexecutedTests: closes via static verification, '
+        'declares tests were NOT executed', () async {
+      final files = project()
+        ..['repo/android_app/pubspec.yaml'] =
+            'name: sample\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n';
+      final l = loader(files);
+      final o = await develop(
+          l,
+          _ScriptedModel((r, n) => _okFeature('FeatureX', 'feature_x')),
+          _FakeTestRunner(executed: false),
+          limits: const NasiyahDevelopLimits(allowUnexecutedTests: true));
+      expect(o.status, NasiyahLoadStatus.success, reason: o.message);
+      expect(o.skippedStages, ['test']);
+      expect(o.warnings.join(' '), contains('لم تُنفَّذ'));
+      final md = File(o.artifacts[1].path).readAsStringSync();
+      expect(md, contains('الاختبارات لم تُنفَّذ'));
+      expect(md, contains('التحقق الساكن'));
+      expect(md, isNot(contains('الاختبارات نجحت')));
+    });
+
+    test('analysis that cannot discover gaps is a failure, not "no gaps"', () async {
+      final files = project()
+        ..remove('repo/android_app/lib/nasiyah/inventory_spec.json');
+      final o = await develop(loader(files),
+          _ScriptedModel((r, n) => _okFeature('FeatureX', 'feature_x')),
+          _FakeTestRunner());
+      expect(o.status, NasiyahLoadStatus.failed);
+      expect(o.message, contains('فشل التحليل'));
+      expect(o.artifacts, isEmpty);
+    });
+
     test('model unavailable: stops, changes nothing', () async {
       final l = loader(project());
       final model = _ScriptedModel((r, n) => const NasiyahGenerationOutcome.failure(
