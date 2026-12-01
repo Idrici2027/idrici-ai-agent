@@ -408,6 +408,19 @@ class _HomeScreenState extends State<HomeScreen>
     unawaited(_idrisi.ensureReady());
     unawaited(_startup());
     unawaited(_flushPendingStateChanges());
+    unawaited(_warmUpVoice());
+  }
+
+  /// Prepares the recognizer and its locale list before the first mic press,
+  /// only if the microphone permission is already granted (no prompt here).
+  Future<void> _warmUpVoice() async {
+    try {
+      if (!await Permission.microphone.isGranted) return;
+      await _voice.warmUp(
+        onStatus: _onSpeechStatus,
+        onError: _onSpeechError,
+      );
+    } catch (_) {}
   }
 
   // ------------------------------------------------ on-device backup
@@ -814,7 +827,8 @@ class _HomeScreenState extends State<HomeScreen>
     if (_state != AgentState.idle) return;
 
     try {
-      final mic = await Permission.microphone.request();
+      var mic = await Permission.microphone.status;
+      if (!mic.isGranted) mic = await Permission.microphone.request();
       if (!mic.isGranted) {
         _showSnack(
           mic.isPermanentlyDenied
@@ -861,7 +875,11 @@ class _HomeScreenState extends State<HomeScreen>
           if (_state != AgentState.listening) return;
           _heard = text;
           if (mounted) setState(() => _partial = text);
-          if (isFinal) _submitHeard();
+          if (isFinal) {
+            _submitHeard();
+          } else if (text.trim().isNotEmpty) {
+            _statusGrace?.cancel();
+          }
         },
         onLevel: _avatar.setLevel,
         onSessionTimeout: _onSpeechStuck,
@@ -878,10 +896,12 @@ class _HomeScreenState extends State<HomeScreen>
     if (status == 'done') {
       _submitHeard();
     } else if (status == 'notListening') {
-      // On some devices this arrives just before the final result: give it a
-      // moment instead of dropping it. A final result submits at once.
+      // On some devices this arrives before the final result, which a slow
+      // (online) recognizer can deliver a few seconds later: wait for it
+      // instead of sending the partial words. A final result submits at once,
+      // and new words cancel this wait.
       _statusGrace?.cancel();
-      _statusGrace = Timer(const Duration(milliseconds: 1200), () {
+      _statusGrace = Timer(const Duration(seconds: 4), () {
         if (mounted && _state == AgentState.listening) _submitHeard();
       });
     }
