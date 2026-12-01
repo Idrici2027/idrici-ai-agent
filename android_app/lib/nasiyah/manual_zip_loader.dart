@@ -15,6 +15,7 @@ import 'code_release_downloader.dart'
         NasiyahProgress,
         isValidZipFile;
 import 'nasiyah_change_generator.dart';
+import 'nasiyah_code_health_scanner.dart';
 import 'nasiyah_developer.dart';
 import 'nasiyah_import_analysis.dart';
 import 'nasiyah_model_connection.dart';
@@ -217,9 +218,23 @@ class NasiyahManualZipLoader {
       final acquired = await _acquireWorkspace(onProgress);
       final stop = acquired.outcome;
       if (stop != null) return stop;
-      final ws = acquired.workspace!;
-      final importedName = acquired.label;
+      return await _updateOnWorkspace(acquired.workspace!, acquired.label,
+          acquired.reused, analyzer, core, onProgress);
+    } catch (e) {
+      return NasiyahLoadOutcome(NasiyahLoadStatus.failed, 'خطأ غير متوقع: $e');
+    }
+  }
 
+  /// خطوات «حدّثني» (2…7) على نسخة عمل جاهزة. فُصلت عن الاستحواذ ليعمل المسار
+  /// نفسه على نسخة جهّزها المستخدم عبر [prepareZip] (احتياطي حين لا يتوفر نموذج).
+  Future<NasiyahLoadOutcome> _updateOnWorkspace(
+      NasiyahWorkspace ws,
+      String importedName,
+      bool reused,
+      NasiyahImportAnalyzer analyzer,
+      NasiyahSelfEvolutionCore core,
+      void Function(NasiyahProgress) onProgress) async {
+    try {
       // 2) الاكتشاف (يغذّي الطابور المشترك)
       onProgress(const NasiyahProgress('جارٍ اكتشاف النواقص (قراءة فقط)…', stageFraction: 0.22));
       final pre = await analyzer.analyze(ws.id);
@@ -309,7 +324,7 @@ class NasiyahManualZipLoader {
         newZipName: zipName,
         workspaceId: ws.id,
         generatedAtUtc: _clock().toUtc().toIso8601String(),
-        reusedWorkspace: acquired.reused,
+        reusedWorkspace: reused,
         selection: selection,
         gates: gates,
         addedFileHashes: addedHashes,
@@ -351,6 +366,132 @@ class NasiyahManualZipLoader {
           tag: ws.id, savedTo: outDir.path, artifacts: artifacts);
     } catch (e) {
       return NasiyahLoadOutcome(NasiyahLoadStatus.failed, 'خطأ غير متوقع: $e');
+    }
+  }
+
+  // ------------------------------------------------- واجهة التجهيز المنفصل
+
+  /// يختار المستخدم ZIP ويجهّزه فقط (فحص ← استخراج مرحلي ← نسخة عمل معزولة)
+  /// دون أي تطوير. تقدّمه حقيقي (نسبة الاستخراج الفعلية). لا يرمي.
+  Future<NasiyahPrepared> prepareZip(
+      void Function(NasiyahProgress) onProgress) async {
+    final imported = await _importWorkspace(onProgress);
+    final out = imported.outcome;
+    if (out != null || imported.workspace == null) {
+      return NasiyahPrepared.failed(out ??
+          const NasiyahLoadOutcome(
+              NasiyahLoadStatus.failed, 'تعذّر تجهيز الملف.'));
+    }
+    onProgress(const NasiyahProgress('اكتمل تجهيز الملف', stageFraction: 1.0));
+    return NasiyahPrepared.ok(imported.workspace!.id, imported.label,
+        fileCount: imported.workspace!.baseline.length);
+  }
+
+  /// يحذف نسخة العمل المجهَّزة (إفراغ الناصية). يعيد true عند النجاح.
+  Future<bool> discardPrepared(String workspaceId) async {
+    try {
+      final r = await _workspaces.discard(workspaceId);
+      return r.ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// «نفّذ التطوير» على نسخة جهّزتها [prepareZip]. مسار واحد موحَّد:
+  ///  * نموذج مهيّأ ← محرك F61 الكامل (تحليل + فحص كود + تعديل ملفات قائمة أو
+  ///    إنشاء جديدة + اختبار/تحقق + ZIP وMD).
+  ///  * لا نموذج ← وصفة ثابتة آمنة إن وُجد نقص لها (C58)؛ وإلا تقرير تشخيصي
+  ///    يفصل السبب الحقيقي (لا نقص / لا نموذج / فشل تحليل) بدل رسالة عامة.
+  /// حين لا تتوفر أدوات الاختبار يُقبل بديل ساكن معلَن ([limits] الافتراضية).
+  Future<NasiyahLoadOutcome> developPrepared(
+      NasiyahPrepared prepared, void Function(NasiyahProgress) onProgress,
+      {NasiyahChangeGenerator? generator,
+      NasiyahTestRunner? testRunner,
+      NasiyahDevelopLimits? limits,
+      NasiyahSettingsStore? settingsStore,
+      NasiyahSecretStore? secretStore,
+      NasiyahCancelToken? cancel,
+      void Function(NasiyahConnectionStatus)? onConnection}) async {
+    try {
+      final wsId = prepared.workspaceId;
+      if (wsId == null) {
+        return const NasiyahLoadOutcome(NasiyahLoadStatus.failed,
+            'لا ملف مجهَّز؛ اختر ZIP أولاً.');
+      }
+      final insp = await _workspaces.inspect(wsId);
+      if (!insp.usable || insp.workspace == null) {
+        return NasiyahLoadOutcome(NasiyahLoadStatus.failed,
+            'نسخة العمل المجهَّزة لم تعد صالحة (${insp.reason}); أعد تجهيز الملف.',
+            tag: wsId);
+      }
+      final ws = insp.workspace!;
+
+      NasiyahChangeGenerator gen;
+      if (generator != null) {
+        gen = generator;
+      } else {
+        final settings =
+            await (settingsStore ?? FileNasiyahSettingsStore()).load();
+        final client = NasiyahModelClient(
+          settings: settings,
+          secrets: secretStore ?? FileNasiyahSecretStore(),
+          onStatus: onConnection,
+        );
+        gen = await client.configurationError() == null
+            ? LlmChangeGenerator(client: client)
+            : const LocalRuleChangeGenerator();
+      }
+      final core = _analyzer?.evolution ?? NasiyahSelfEvolutionCore();
+      final analyzer = NasiyahImportAnalyzer(
+        workspaces: _workspaces,
+        evolution: core,
+        codeHealth: const NasiyahCodeHealthScanner(),
+      );
+      final developer = NasiyahDeveloper(
+        workspaces: _workspaces,
+        analyzer: analyzer,
+        generator: gen,
+        testRunner: testRunner ?? const FlutterTestRunner(),
+        clock: _clock,
+        limits: limits ?? const NasiyahDevelopLimits(allowUnexecutedTests: true),
+        cancel: cancel,
+      );
+
+      if (generatorProvidesLogicalDevelopment(gen)) {
+        return await developer.develop(ws, prepared.label, onProgress);
+      }
+
+      // لا نموذج: جرّب الوصفة الثابتة الآمنة أولاً (محرك C58 القائم).
+      final recipeOutcome = await _updateOnWorkspace(
+          ws, prepared.label, true, analyzer, core, onProgress);
+      if (recipeOutcome.isSuccess) {
+        return NasiyahLoadOutcome(recipeOutcome.status, recipeOutcome.message,
+            tag: recipeOutcome.tag,
+            savedTo: recipeOutcome.savedTo,
+            artifacts: recipeOutcome.artifacts,
+            warnings: [
+              ...recipeOutcome.warnings,
+              'تطوير بوصفة ثابتة (إنشاء ملفات فقط): تحقق بالبوابات والتحليل '
+                  'اللاحق، ولم تُشغَّل اختبارات. اربط نموذجاً للتطوير المنطقي.',
+            ],
+            skippedStages: const ['test']);
+      }
+      if (recipeOutcome.status != NasiyahLoadStatus.noDevelopment) {
+        return recipeOutcome;
+      }
+      // لا وصفة تنطبق: تقرير تشخيصي حقيقي بالنواقص المكتشفة وسبب عدم التطوير.
+      final diag = await developer.develop(ws, prepared.label, onProgress);
+      return NasiyahLoadOutcome(diag.status,
+          'لا توجد وصفة ثابتة آمنة تنطبق، ولا نموذج مهيّأ للتطوير المنطقي.\n'
+          '${diag.message}',
+          tag: diag.tag,
+          savedTo: diag.savedTo,
+          artifacts: diag.artifacts,
+          warnings: diag.warnings,
+          skippedStages: diag.skippedStages);
+    } catch (e) {
+      return NasiyahLoadOutcome(
+          NasiyahLoadStatus.failed, 'خطأ غير متوقع: ${redactSecrets(e.toString())}');
     }
   }
 
@@ -717,6 +858,26 @@ class _ExtractPlan {
 
   /// المجلد الجذري الواحد الذي أُزيل عند الاستخراج (null إن لم يوجد).
   final String? rootFolder;
+}
+
+/// ملف ZIP جهّزه المستخدم (نسخة عمل معزولة جاهزة) أو سبب فشل التجهيز.
+class NasiyahPrepared {
+  const NasiyahPrepared.ok(String this.workspaceId, this.label,
+      {this.fileCount = 0})
+      : failure = null;
+  const NasiyahPrepared.failed(NasiyahLoadOutcome this.failure)
+      : workspaceId = null,
+        label = '',
+        fileCount = 0;
+
+  /// معرّف نسخة العمل المعزولة (null عند فشل التجهيز).
+  final String? workspaceId;
+
+  /// اسم ملف ZIP كما اختاره المستخدم.
+  final String label;
+  final int fileCount;
+  final NasiyahLoadOutcome? failure;
+  bool get ok => workspaceId != null;
 }
 
 class _Imported {

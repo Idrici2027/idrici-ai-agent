@@ -5,6 +5,7 @@ import '../methods/method_directory.dart';
 import 'nasiyah_attempt_analysis.dart';
 import 'nasiyah_attempt_log.dart' show AttemptLogCode;
 import 'nasiyah_capability_gap_detector.dart';
+import 'nasiyah_code_health_scanner.dart';
 import 'nasiyah_inventory.dart';
 import 'nasiyah_lesson_advisor.dart';
 import 'nasiyah_lessons.dart';
@@ -57,7 +58,9 @@ class NasiyahImportAnalyzer {
         const NasiyahCapabilityGapDetector(),
     MethodDirectory? methods,
     NasiyahSelfEvolutionCore? evolution,
+    NasiyahCodeHealthScanner? codeHealth,
   })  : _evolution = evolution,
+        _codeHealth = codeHealth,
         _workspaces = workspaces ?? NasiyahWorkspaceManager(),
         _inventory = inventory ?? NasiyahInventory(),
         _planner = planner ?? NasiyahPlanner(),
@@ -76,6 +79,11 @@ class NasiyahImportAnalyzer {
   final NasiyahCapabilityGapDetector _gapDetector;
   final MethodDirectory _methods;
   final NasiyahSelfEvolutionCore? _evolution;
+
+  /// فاحص صحة الكود (اختياري). حين يُمرَّر تُدمَج نواقصه (أعطال الربط والملفات
+  /// غير المرتبطة والوظائف الناقصة) مع نواقص الكتالوج، فلا يتوقف اكتشاف النواقص
+  /// على كتالوج ثابت. null = السلوك السابق حرفياً.
+  final NasiyahCodeHealthScanner? _codeHealth;
 
   /// طابور التطور المشترك الذي يغذّيه هذا المحلل (C58: يقرؤه «حدّثني لهذا الكود»
   /// لاختيار التطوير من المقترحات نفسها). null إن لم يُمرَّر.
@@ -181,6 +189,20 @@ class NasiyahImportAnalyzer {
       }
     }
 
+    // --- فحص الكود: نواقص بدليل من الكود نفسه (لا من الكتالوج وحده) ---
+    CodeHealthReport? health;
+    final scanner = _codeHealth;
+    if (scanner != null) {
+      try {
+        health = scanner.scan(appRoot);
+        notes.add(health.summaryAr());
+        notes.addAll(health.notes);
+      } catch (e) {
+        notes.add('تعذّر فحص صحة الكود: $e');
+      }
+    }
+    final catalogGaps = gaps;
+
     // --- C21: الأساليب (استشارية) ---
     MethodSuggestionReport? methods;
     if (gaps != null) {
@@ -189,6 +211,21 @@ class NasiyahImportAnalyzer {
       } catch (e) {
         notes.add('تعذّر جلب اقتراحات الأساليب: $e');
       }
+    }
+
+    if (health != null) {
+      final codeGaps = health.toGaps();
+      if (catalogGaps == null) {
+        notes.add('كتالوج الجرد/الخطة غير متاح في هذا المشروع؛ النواقص من فحص '
+            'الكود وحده.');
+      }
+      final merged = <CapabilityGap>[...?catalogGaps?.gaps, ...codeGaps];
+      final indexed = [for (var i = 0; i < merged.length; i++) (i, merged[i])]
+        ..sort((a, b) {
+          final r = a.$2.priority.index.compareTo(b.$2.priority.index);
+          return r != 0 ? r : a.$1.compareTo(b.$1);
+        });
+      gaps = CapabilityGapReport([for (final e in indexed) e.$2]);
     }
 
     // --- C57: النقص المكتشف يدخل طابور التطور (ذاكرة فقط) ---
@@ -244,6 +281,7 @@ class NasiyahImportAnalyzer {
       planReview: review,
       evolutionSync: evolutionSync,
       evolutionProposals: evolutionProposals,
+      codeHealth: health,
       workspaceUnchanged: unchanged,
       notes: List.unmodifiable(notes),
     );
@@ -292,6 +330,7 @@ class NasiyahImportAnalysis {
     required this.notes,
     this.evolutionSync,
     this.evolutionProposals = const [],
+    this.codeHealth,
   }) : failure = null;
 
   const NasiyahImportAnalysis.failed(this.workspaceId, String this.failure)
@@ -307,6 +346,7 @@ class NasiyahImportAnalysis {
         planReview = null,
         evolutionSync = null,
         evolutionProposals = const [],
+        codeHealth = null,
         workspaceUnchanged = false,
         notes = const [];
 
@@ -324,6 +364,9 @@ class NasiyahImportAnalysis {
   final CapabilityGapReport? gaps;
   final MethodSuggestionReport? methods;
   final PlanReview? planReview;
+
+  /// نتيجة فحص صحة الكود (null إن لم يُمرَّر الفاحص أو تعذّر).
+  final CodeHealthReport? codeHealth;
 
   /// C57: نتيجة إدخال النواقص في طابور التطور (null إن لم يُمرَّر الطابور أو لم
   /// يكتمل اكتشاف النواقص) والمقترحات المفتوحة المرتبطة بالنواقص.

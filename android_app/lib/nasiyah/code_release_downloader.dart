@@ -51,7 +51,11 @@ class NasiyahOutputFile {
 
 class NasiyahLoadOutcome {
   const NasiyahLoadOutcome(this.status, this.message,
-      {this.tag, this.savedTo, this.artifacts = const []});
+      {this.tag,
+      this.savedTo,
+      this.artifacts = const [],
+      this.warnings = const [],
+      this.skippedStages = const []});
   final NasiyahLoadStatus status;
   final String message;
   final String? tag;
@@ -59,16 +63,27 @@ class NasiyahLoadOutcome {
 
   /// C58: ملفات ناتجة (ZIP النسخة الجديدة وتقرير MD)؛ فارغة في كل مسار آخر.
   final List<NasiyahOutputFile> artifacts;
+
+  /// تنبيهات صادقة تُعرض مع النتيجة (مثل: الاختبارات لم تُنفَّذ لعدم توفر أداتها).
+  final List<String> warnings;
+
+  /// معرّفات مراحل لم تُنفَّذ فعلاً (مثل `test`) فلا تُعرض بعلامة نجاح.
+  final List<String> skippedStages;
   bool get isSuccess => status == NasiyahLoadStatus.success;
 }
 
 class NasiyahProgress {
-  const NasiyahProgress(this.label, {this.received = 0, this.total, this.stageFraction});
+  const NasiyahProgress(this.label,
+      {this.received = 0, this.total, this.stageFraction, this.stage});
   final String label;
   final int received;
   final int? total;
   /// نسبة مرحلة/عملية موثوقة يحددها المنفذ بعد إتمام خطوات ملموسة.
   final double? stageFraction;
+
+  /// معرّف مرحلة التطوير الجارية: analysis | gaps | select | edit | test |
+  /// verify | files (null خارج التطوير). تحدده الوحدة المنفذة لا الواجهة.
+  final String? stage;
 
   /// تقدم نقل فعلي أو تقدم مراحل موثق؛ null عند تعذر قياسه.
   double? get fraction => stageFraction ??

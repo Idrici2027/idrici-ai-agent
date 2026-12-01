@@ -16,6 +16,7 @@ import 'manual_zip_loader.dart' show NasiyahDevelopmentGate, nextZipFileName;
 import 'nasiyah_capability_gap_detector.dart';
 import 'nasiyah_change_generator.dart';
 import 'nasiyah_code_editor.dart';
+import 'nasiyah_code_health_scanner.dart';
 import 'nasiyah_import_analysis.dart';
 import 'nasiyah_model_connection.dart';
 import 'nasiyah_test_runner.dart';
@@ -53,6 +54,7 @@ class NasiyahDevelopLimits {
     this.maxDuration = const Duration(minutes: 30),
     this.maxContextFiles = 40,
     this.maxContextBytes = 300 * 1024,
+    this.allowUnexecutedTests = false,
   });
 
   /// أقصى عدد تطويرات مقبولة (نواقص مغلقة) في التشغيل الواحد.
@@ -68,6 +70,13 @@ class NasiyahDevelopLimits {
   final int maxContextFiles;
   final int maxContextBytes;
 
+  /// حين تتعذّر أدوات الاختبار أصلاً (لا Flutter SDK، كحال الهاتف) يُقبل الإغلاق
+  /// ببديل **ساكن حقيقي** ([NasiyahStaticVerifier]: توازن الأقواس، الاستيراد
+  /// المكسور، الحزم غير المُعلنة) مع إبقاء بقية الأدلة (النقص غاب، لا قدرة
+  /// فُقدت، لا تصريح حُذف…). لا يُسجَّل ذلك نجاح اختبارات: يُعلَن في التقرير
+  /// والواجهة أن الاختبارات **لم تُنفَّذ**. الافتراضي false (السلوك الصارم السابق).
+  final bool allowUnexecutedTests;
+
   /// نسخة مقيَّدة بالسقوف الآمنة (لا تُتجاوز مهما أُدخل).
   NasiyahDevelopLimits clamped() => NasiyahDevelopLimits(
         maxChanges: maxChanges.clamp(1, 10),
@@ -78,6 +87,7 @@ class NasiyahDevelopLimits {
             Duration(seconds: maxDuration.inSeconds.clamp(60, 7200)),
         maxContextFiles: maxContextFiles.clamp(1, 80),
         maxContextBytes: maxContextBytes.clamp(8 * 1024, 1024 * 1024),
+        allowUnexecutedTests: allowUnexecutedTests,
       );
 }
 
@@ -150,6 +160,12 @@ class NasiyahCycleRecord {
   bool rolledBack = false;
   bool rollbackVerified = false;
   int modelCalls = 0;
+
+  /// false = أُغلق النقص ببديل ساكن لأن أدوات الاختبار لم تتوفر.
+  bool testsExecuted = true;
+
+  /// وصف التعديلات الفعلية (نوع + مسار + حجم) لتقرير MD.
+  final List<String> editLog = [];
 }
 
 /// مساعدات إثبات الإغلاق (ساكنة وقابلة للاختبار).
@@ -279,13 +295,34 @@ class NasiyahDeveloper {
           'تعذّر التحليل: ${analysis.failure!}',
           tag: ws.id);
     }
-    final initialGaps = analysis.gaps?.gaps ?? const <CapabilityGap>[];
+    // فشل اكتشاف النواقص ليس «لا نقص»: نفصل الحالتين صراحةً.
+    final gapReport = analysis.gaps;
+    if (gapReport == null) {
+      return NasiyahLoadOutcome(
+          NasiyahLoadStatus.failed,
+          'تعذّر اكتشاف النواقص في «${run.importedName}» (فشل التحليل، وليس غياب '
+          'النواقص). لم يُعدَّل شيء ولم يُنشأ ZIP.'
+          '${_notesText(analysis.notes)}',
+          tag: ws.id);
+    }
+    final initialGaps = gapReport.gaps;
+    run.initialGaps = initialGaps;
     run.initialGapIds = {for (final g in initialGaps) g.id};
     st.remainingGaps = initialGaps.length;
+    run.analysisLines
+      ..add('الملفات في خط الأساس: ${ws.baseline.length}')
+      ..add(analysis.codeHealth?.summaryAr() ??
+          'فحص الكود غير مفعَّل في هذا التشغيل (نواقص الكتالوج فقط).')
+      ..add('نواقص مكتشفة: ${initialGaps.length} '
+          '(من الكتالوج: ${initialGaps.where((g) => !g.id.startsWith('code:')).length}'
+          '، من فحص الكود: ${initialGaps.where((g) => g.id.startsWith('code:')).length})');
+    run.report('B — اكتشاف النواقص', 0.12,
+        detail: 'اكتُشف ${initialGaps.length} نقصاً', stage: 'gaps');
     if (initialGaps.isEmpty) {
       return NasiyahLoadOutcome(
           NasiyahLoadStatus.noDevelopment,
-          'لا نواقص مكتشفة في «${run.importedName}»؛ لم يُعدَّل شيء ولم يُنشأ ZIP.'
+          'لا نواقص مكتشفة في «${run.importedName}» بعد تحليل كامل للكتالوج '
+          'وفحص الكود؛ لم يُعدَّل شيء ولم يُنشأ ZIP.'
           '${_notesText(analysis.notes)}',
           tag: ws.id);
     }
@@ -498,6 +535,12 @@ class NasiyahDeveloper {
       return null;
     }
     if (applied.snapshot != null) snapshot.merge(applied.snapshot!);
+    for (final e in edits) {
+      final lines = '\n'.allMatches(e.newText).length + 1;
+      rec.editLog.add(e.kind == CodeEditKind.create
+          ? 'إنشاء `${e.path}` ($lines سطراً)'
+          : 'تعديل `${e.path}` (استبدال مقطع بـ $lines سطراً)');
+    }
 
     // ------------------------------------------- F التحقق + G الإصلاح
     var testPaths = _testPathsFor(edits, relatedTests);
@@ -506,7 +549,7 @@ class NasiyahDeveloper {
     int? prevFailed;
     var abortRepair = false;
     while (true) {
-      run.report('F — التحقق', 0.55, detail: 'تشغيل الاختبارات…');
+      run.report('F — الاختبار', 0.55, detail: 'تشغيل الاختبارات…', stage: 'test');
       st.tests = 'قيد التشغيل…';
       lastRun = await testRunner.run(ws: (await _fresh(ws.id)) ?? curWs, testPaths: testPaths);
       rec.testRun = lastRun;
@@ -607,6 +650,9 @@ class NasiyahDeveloper {
       }
       if (fixApplied.snapshot != null) snapshot.merge(fixApplied.snapshot!);
       edits = [...edits, ...fix.edits];
+      for (final e in fix.edits) {
+        rec.editLog.add('إصلاح: ${e.kind == CodeEditKind.create ? 'إنشاء' : 'تعديل'} `${e.path}`');
+      }
       rationale = fix.rationale;
       testPaths = _testPathsFor(edits, relatedTests);
       st.files = {...st.files, for (final e in fix.edits) e.path}.toList();
@@ -622,7 +668,8 @@ class NasiyahDeveloper {
     rec.filesCreated = List<String>.of(snapshot.created)..sort();
 
     // ------------------------------------------------ إثبات الإغلاق
-    run.report('F — التحقق', 0.75, detail: 'جمع أدلة إغلاق النقص ${gap.id}…');
+    run.report('F — التحقق', 0.75,
+        detail: 'جمع أدلة إغلاق النقص ${gap.id}…', stage: 'verify');
     final evidence = await _closureEvidence(
         run, analysis, gap, snapshot, rec, edits, package, lastRun);
     rec.evidence
@@ -698,21 +745,59 @@ class NasiyahDeveloper {
     gates.add(NasiyahDevelopmentGate('الاختبار الجديد غير شكلي', shallow.isEmpty,
         shallow.isEmpty ? 'يستورد كود المشروع ويحوي expect حقيقياً' : shallow.join('؛ ')));
     final executed = testRun != null && testRun.executed;
-    gates.add(NasiyahDevelopmentGate(
-        'الاختبارات نُفِّذت فعلاً',
-        executed,
-        executed
-            ? 'الأمر: ${testRun!.command}'
-            : 'لم تُنفَّذ (${testRun == null ? 'لم تُشغَّل' : _shorten(testRun.output, 160)}) — لا يُعدّ ذلك نجاحاً'));
-    final passed = testRun != null && testRun.passed;
-    gates.add(NasiyahDevelopmentGate(
-        'الاختبارات نجحت',
-        passed,
-        passed
-            ? 'exit=0${testRun!.passedCount == null ? '' : '، ناجح=${testRun.passedCount}'}'
-            : (testRun == null
-                ? 'لا نتيجة'
-                : 'التصنيف: ${describeTestFailureKind(classifyTestFailure(testRun))}')));
+    // أدوات الاختبار غير متوفرة أصلاً (لا SDK): لا رفض أمر ولا مهلة.
+    final toolsUnavailable = testRun != null &&
+        !testRun.executed &&
+        testRun.refusal == null &&
+        !testRun.timedOut;
+    final staticFallback = toolsUnavailable && run.limits.allowUnexecutedTests;
+    if (staticFallback) {
+      rec.testsExecuted = false;
+      run.unexecutedTests = true;
+      gates.add(NasiyahDevelopmentGate(
+          'أدوات الاختبار لم تتوفر — الاختبارات لم تُنفَّذ (لا ادعاء نجاح)',
+          true,
+          'لا Flutter/Dart SDK في هذه البيئة: ${_shorten(testRun!.output, 160)}؛ '
+              'استُبدل بالتحقق الساكن أدناه، والاختبار الجديد جاهز لتشغيله في بيئة تطوير'));
+      final dev0 = dev;
+      final base0 = _base(before.appRootRelative);
+      final pubText = NasiyahCodeEditor.readWorkspaceText(dev0, '${base0}pubspec.yaml') ?? '';
+      final problems = <String>[];
+      for (final path in {...snapshot.originals.keys, ...snapshot.created}) {
+        if (!path.endsWith('.dart')) continue;
+        final text = NasiyahCodeEditor.readWorkspaceText(dev0, path);
+        if (text == null) {
+          problems.add('$path: تعذّرت قراءة الملف بعد التعديل');
+          continue;
+        }
+        problems.addAll(const NasiyahStaticVerifier().problemsFor(path, text,
+            appRootRelative: before.appRootRelative,
+            exists: (rel) => dev0.current.containsKey('$base0$rel'),
+            pubspec: pubText));
+      }
+      gates.add(NasiyahDevelopmentGate(
+          'التحقق الساكن لملفات Dart المتغيّرة (أقواس، استيراد، حزم)',
+          problems.isEmpty,
+          problems.isEmpty
+              ? 'لا مشاكل بنيوية في الملفات المتغيّرة'
+              : problems.take(6).join('؛ ')));
+    } else {
+      gates.add(NasiyahDevelopmentGate(
+          'الاختبارات نُفِّذت فعلاً',
+          executed,
+          executed
+              ? 'الأمر: ${testRun!.command}'
+              : 'لم تُنفَّذ (${testRun == null ? 'لم تُشغَّل' : _shorten(testRun.output, 160)}) — لا يُعدّ ذلك نجاحاً'));
+      final passed = testRun != null && testRun.passed;
+      gates.add(NasiyahDevelopmentGate(
+          'الاختبارات نجحت',
+          passed,
+          passed
+              ? 'exit=0${testRun!.passedCount == null ? '' : '، ناجح=${testRun.passedCount}'}'
+              : (testRun == null
+                  ? 'لا نتيجة'
+                  : 'التصنيف: ${describeTestFailureKind(classifyTestFailure(testRun))}')));
+    }
 
     // عدم حذف تصريحات سابقة
     final beforeTexts = <String, String>{};
@@ -737,9 +822,9 @@ class NasiyahDeveloper {
         evidenceRef: 'develop:${ws.id}:verify:${gap.id}', expectPristine: false);
     final postGaps = post.gaps;
     final postInv = post.inventory;
-    if (post.failed || postGaps == null || postInv == null) {
+    if (post.failed || postGaps == null) {
       gates.add(NasiyahDevelopmentGate('التحليل اللاحق اكتمل', false,
-          post.failed ? post.failure! : 'لم يكتمل الجرد أو اكتشاف النواقص'));
+          post.failed ? post.failure! : 'لم يكتمل اكتشاف النواقص'));
       return _Evidence(gates);
     }
     final preIds = {for (final g in before.gaps?.gaps ?? const <CapabilityGap>[]) g.id};
@@ -756,13 +841,19 @@ class NasiyahDeveloper {
     final newGaps = postIds.difference(preIds);
     gates.add(NasiyahDevelopmentGate('لم يظهر نقص جديد', newGaps.isEmpty,
         newGaps.isEmpty ? 'لا نواقص جديدة' : 'ظهر: ${newGaps.join('، ')}'));
-    final presentBefore = {for (final f in before.inventory?.existing ?? const []) f.id};
-    final presentAfter = {for (final f in postInv.existing) f.id};
-    final lostCaps = presentBefore.difference(presentAfter);
-    gates.add(NasiyahDevelopmentGate('لا قدرة كانت موجودة فُقدت', lostCaps.isEmpty,
-        lostCaps.isEmpty
-            ? '${presentBefore.length} قدرة بقيت موجودة'
-            : 'فُقدت: ${lostCaps.join('، ')}'));
+    if (postInv == null || before.inventory == null) {
+      gates.add(const NasiyahDevelopmentGate('لا قدرة كانت موجودة فُقدت', true,
+          'لا جرد قدرات (inventory_spec.json) في هذا المشروع؛ اعتُمد فحص الكود '
+              'وبقاء التصريحات بدلاً منه'));
+    } else {
+      final presentBefore = {for (final f in before.inventory!.existing) f.id};
+      final presentAfter = {for (final f in postInv.existing) f.id};
+      final lostCaps = presentBefore.difference(presentAfter);
+      gates.add(NasiyahDevelopmentGate('لا قدرة كانت موجودة فُقدت', lostCaps.isEmpty,
+          lostCaps.isEmpty
+              ? '${presentBefore.length} قدرة بقيت موجودة'
+              : 'فُقدت: ${lostCaps.join('، ')}'));
+    }
     return _Evidence(gates);
   }
 
@@ -989,6 +1080,10 @@ class NasiyahDeveloper {
         'المسارات نسبية وآمنة (بلا .. ولا مطلقة) وبلا ملفات محمية.',
         'لا تكشف مفاتيح أو أسراراً ولا تكتب أوامر طرفية.',
         'الهدف: إغلاق النقص ${gap.id} دون كسر الوظائف القائمة.',
+        if (gap.id.startsWith('code:'))
+          'هذا نقص اكتُشف من فحص الكود نفسه: أغلقه بإصلاح السبب في الملف المذكور '
+              '(ربط ملف غير مرتبط باستيراد حقيقي من نقطة الدخول أو شاشته، تصحيح '
+              'استيراد مكسور، أو إكمال دالة ناقصة) ولا تُنشئ ملف lib جديداً غير مرتبط.',
       ];
 
   static String _shorten(String s, int max) {
@@ -1201,11 +1296,20 @@ class NasiyahDeveloper {
       ..writeln(closedLines.join('\n'))
       ..writeln('النواقص المتبقية: ${remaining.length}.')
       ..writeln(stopReason == null ? '' : 'سبب التوقف: $stopReason')
+      ..writeln(run.unexecutedTests
+          ? 'تنبيه: الاختبارات لم تُنفَّذ (لا Flutter SDK)؛ التحقق ساكن بديل فقط.'
+          : '')
       ..writeln('النسخة: $zipName — **مرشَّحة للمراجعة فقط وليست معتمدة** — التقرير: $reportName')
       ..write('لم يُمسّ ملفك الأصلي؛ احفظ الملفين إلى الهاتف من الأيقونتين أدناه.');
     run.report('I — إنهاء الدورة', 1.0, detail: 'اكتمل التحقق والتصدير');
     return NasiyahLoadOutcome(NasiyahLoadStatus.success, out.toString(),
         tag: ws.id,
+        warnings: [
+          if (run.unexecutedTests)
+            'الاختبارات لم تُنفَّذ (أدوات الاختبار غير متوفرة هنا)؛ اعتُمد '
+                'تحقق ساكن بديل. شغّل flutter test على النسخة قبل اعتمادها.',
+        ],
+        skippedStages: [if (run.unexecutedTests) 'test'],
         savedTo: outDir.path,
         artifacts: [
           NasiyahOutputFile(
@@ -1305,6 +1409,9 @@ class _Run {
   final Set<String> closedIds = {};
   final Set<String> acceptedTouched = {};
   Set<String> initialGapIds = {};
+  List<CapabilityGap> initialGaps = const [];
+  final List<String> analysisLines = [];
+  bool unexecutedTests = false;
   int accepted = 0;
   int modelCalls = 0;
   int startRequests = 0;
@@ -1323,12 +1430,37 @@ class _Run {
     return null;
   }
 
-  void report(String phase, double fraction, {String detail = ''}) {
+  void report(String phase, double fraction,
+      {String detail = '', String? stage}) {
     status.phase = phase;
     status.detail = detail;
     _onStatus?.call(status);
     _onProgress(NasiyahProgress(status.toLabel(),
-        stageFraction: fraction.clamp(0.0, 1.0)));
+        stageFraction: fraction.clamp(0.0, 1.0),
+        stage: stage ?? _stageFor(phase)));
+  }
+
+  /// مرحلة العرض للمستخدم من حرف المرحلة الداخلية (A…I).
+  static String? _stageFor(String phase) {
+    if (phase.isEmpty) return null;
+    switch (phase[0]) {
+      case 'A':
+      case 'B':
+        return 'analysis';
+      case 'C':
+        return 'select';
+      case 'D':
+      case 'E':
+      case 'G':
+        return 'edit';
+      case 'F':
+        return 'test';
+      case 'H':
+        return 'verify';
+      case 'I':
+        return 'files';
+    }
+    return null;
   }
 }
 
@@ -1357,6 +1489,28 @@ String _buildF61ReportMd({
     b.writeln('- لا نسخة مرشَّحة: **تقرير تشخيصي فقط**');
   }
   b.writeln();
+  b.writeln('## ملخص تحليل المشروع');
+  b.writeln();
+  if (run.analysisLines.isEmpty) {
+    b.writeln('- لم يكتمل التحليل.');
+  } else {
+    for (final line in run.analysisLines) {
+      b.writeln('- ${s(line)}');
+    }
+  }
+  b.writeln();
+  b.writeln('## النواقص المكتشفة (${run.initialGaps.length})');
+  b.writeln();
+  if (run.initialGaps.isEmpty) {
+    b.writeln('- لا شيء.');
+  } else {
+    for (final g in run.initialGaps) {
+      final src = g.id.startsWith('code:') ? 'فحص الكود' : 'الكتالوج';
+      b.writeln('- `${g.id}` — ${s(g.title)} [${g.priority.name}؛ المصدر: $src]');
+      if (g.importance.isNotEmpty) b.writeln('  - الدليل/السبب: ${s(g.importance)}');
+    }
+  }
+  b.writeln();
   b.writeln('## الحدود المستعملة');
   b.writeln();
   final l = run.limits;
@@ -1378,8 +1532,20 @@ String _buildF61ReportMd({
     b.writeln('### ${c.gapId} — ${s(c.gapTitle)}');
     b.writeln();
     b.writeln('- الحالة: ${c.closed ? '**أُغلق بدليل**' : '**لم يُغلق** — ${s(c.reason ?? c.status)}'}');
+    b.writeln('- سبب اختيار هذا التطوير: الأعلى أولوية (${c.priority}) بين النواقص '
+        'غير المحجوبة، مع تفضيل ما له دليل تاريخي مباشر.');
     for (final p in c.plan) {
       b.writeln('- ${s(p)}');
+    }
+    if (c.editLog.isNotEmpty) {
+      b.writeln('- التغييرات الفعلية المطبَّقة:');
+      for (final e in c.editLog) {
+        b.writeln('  - ${s(e)}');
+      }
+    }
+    if (!c.testsExecuted) {
+      b.writeln('- **تنبيه: الاختبارات لم تُنفَّذ** (أدوات الاختبار غير متوفرة)؛ '
+          'اعتُمد تحقق ساكن بديل، ولا يُعدّ ذلك نجاح اختبارات.');
     }
     if (c.rationale != null) b.writeln('- تبرير النموذج: ${s(c.rationale!)}');
     if (c.filesChanged.isNotEmpty) b.writeln('- ملفات معدّلة: ${c.filesChanged.map((e) => '`$e`').join('، ')}');
@@ -1417,7 +1583,13 @@ String _buildF61ReportMd({
     b.writeln('- لا شيء.');
   } else {
     for (final g in remaining) {
-      b.writeln('- `${g.id}` — ${s(g.title)} (${g.priority.name})');
+      final tried = run.cycles.where((c) => c.gapId == g.id);
+      final why = tried.isNotEmpty
+          ? 'حوولت ولم تُغلق: ${s(tried.first.reason ?? tried.first.status)}'
+          : (stopReason != null
+              ? 'لم تُحاوَل: ${s(stopReason)}'
+              : 'لم تُحاوَل في هذا التشغيل');
+      b.writeln('- `${g.id}` — ${s(g.title)} (${g.priority.name}) — $why');
     }
   }
   if (run.finalGates.isNotEmpty) {
@@ -1429,10 +1601,38 @@ String _buildF61ReportMd({
     }
   }
   b.writeln();
+  b.writeln('## الأدوات التي لم تتوفر');
+  b.writeln();
+  final missing = <String>[];
+  if (run.unexecutedTests ||
+      run.cycles.any((c) => c.testRun != null && !c.testRun!.executed)) {
+    missing.add('Flutter/Dart SDK: لم تُنفَّذ الاختبارات ولا `flutter analyze` في هذه البيئة.');
+  }
+  if (modelLabel.startsWith('لا نموذج')) {
+    missing.add('نموذج ذكاء اصطناعي متصل: لا تطوير منطقي بدونه.');
+  }
+  if (missing.isEmpty) {
+    b.writeln('- لا شيء: كل الأدوات اللازمة توفرت.');
+  } else {
+    for (final m in missing) {
+      b.writeln('- $m');
+    }
+  }
+  b.writeln();
+  b.writeln('## الحالة النهائية');
+  b.writeln();
+  if (candidateZip != null) {
+    b.writeln('- **نسخة مرشَّحة للمراجعة**: ${run.accepted} نقصاً أُغلق بدليل، '
+        '${remaining.length} متبقٍ.'
+        '${run.unexecutedTests ? ' الاختبارات لم تُنفَّذ (تحقق ساكن بديل).' : ''}');
+  } else {
+    b.writeln('- **لم يُنتج تطوير**: ${s(stopReason ?? 'لم يُغلق أي نقص بدليل')}');
+  }
+  b.writeln();
   b.writeln('## حدود صريحة');
   b.writeln();
   b.writeln('- لا اعتماد تلقائي ولا رفع ولا نشر؛ النسخة تحتاج مراجعتك.');
-  b.writeln('- الاختبار غير المنفَّذ ليس نجاحاً؛ بلا Flutter/Dart SDK لا يُغلق أي نقص.');
+  b.writeln('- الاختبار غير المنفَّذ ليس نجاحاً؛ بلا Flutter/Dart SDK لا يُغلق نقص إلا ببديل ساكن معلَن صراحةً (allowUnexecutedTests).');
   b.writeln('- فحوص «عدم حذف الوظائف» تقريبية (نمطية)، ولم يُشغَّل `flutter analyze`.');
   return b.toString();
 }
