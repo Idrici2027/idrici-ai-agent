@@ -41,6 +41,7 @@ import 'nasiyah/nasiyah_menu.dart';
 import 'storage_settings_sheet.dart';
 import 'sync_consent.dart';
 import 'sync_scheduler.dart';
+import 'world/world_controller.dart';
 import 'brain/brain_search.dart';
 import 'brain/experience_learning.dart';
 import 'brain/experience_repository.dart';
@@ -112,6 +113,22 @@ class _HomeScreenState extends State<HomeScreen>
   );
   final VoiceService _voice = VoiceService();
   final AvatarController _avatar = AvatarController();
+
+  // العالم الافتراضي: وضع إضافي مستقل. يُنشأ كسولاً عند أول دخول، ولا يمس
+  // المجسم ولا المحادثة ولا الصوت؛ فشله يبقى داخله (انظر WorldController).
+  WorldController? _world;
+  bool _worldMode = false;
+
+  void _enterWorld() {
+    final w = _world ??= WorldController();
+    w.activate();
+    setState(() => _worldMode = true);
+  }
+
+  void _exitWorld() {
+    _world?.deactivate();
+    if (mounted) setState(() => _worldMode = false);
+  }
 
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
@@ -727,6 +744,7 @@ class _HomeScreenState extends State<HomeScreen>
     _syncScheduler.dispose();
     _avatar.tracking.removeListener(_onTrackingChanged);
     _avatar.stopTracking();
+    _world?.dispose();
     _avatar.dispose();
     _statusGrace?.cancel();
     unawaited(_voice.dispose());
@@ -742,6 +760,14 @@ class _HomeScreenState extends State<HomeScreen>
     // C5B3: عودة التطبيق من الخلفية تطلق مزامنة (المجدول يدمج الطلبات المتقاربة).
     if (state == AppLifecycleState.resumed) {
       _syncScheduler.request(SyncTrigger.resumed);
+    }
+    if (_worldMode) {
+      // لا رسم ولا بطارية في الخلفية؛ ويُحفظ العالم عند الإيقاف.
+      if (state == AppLifecycleState.resumed) {
+        _world?.activate();
+      } else {
+        _world?.deactivate();
+      }
     }
     if (state != AppLifecycleState.resumed &&
         _avatar.tracking.value != TrackingStatus.off) {
@@ -984,6 +1010,9 @@ class _HomeScreenState extends State<HomeScreen>
   }) async {
     if (_state == AgentState.thinking) return;
 
+    // العالم الافتراضي: Nemo يتوقف ليستمع. لا عقل منفصل؛ الرد من النظام نفسه.
+    if (_worldMode) _world?.nemoCall();
+
     final previous = List<ChatMessage>.of(_messages);
 
     // C5A: ما استرجعه العقل المحلي لهذا الدور، وهل سُجّل السؤال في القائمة
@@ -1116,10 +1145,13 @@ class _HomeScreenState extends State<HomeScreen>
       setState(() {
         _messages.add(ChatMessage('assistant', reply, isLocal: answeredLocally));
       });
+      if (_worldMode) _world?.nemoReply(reply);
 
       _scrollToBottom();
       await _speak(reply);
     } catch (e) {
+      // لا أثر إن كان الرد قد وصل؛ وإلا يعود Nemo لنشاطه في العالم.
+      if (_worldMode) _world?.nemoRelease();
       // C5A: لم يُجَب السؤال (الخادم غير متاح أو فشل): يُسجَّل إن عجز العقل
       // المحلي عنه أيضاً. لا يُسجَّل إن كان قد سُجّل بعد رد ناجح.
       final turn = brainTurn;
@@ -4331,6 +4363,11 @@ class _HomeScreenState extends State<HomeScreen>
                 active: _aiSeesMe,
               ),
             IdriciDockButton(
+              tooltip: 'العالم الافتراضي',
+              onPressed: _enterWorld,
+              icon: IdriciIcons.world,
+            ),
+            IdriciDockButton(
               tooltip: 'المحادثة الحرة',
               onPressed: _toggleHandsFree,
               icon: _handsFree ? IdriciIcons.ear : IdriciIcons.earOff,
@@ -4377,15 +4414,56 @@ class _HomeScreenState extends State<HomeScreen>
               children: [
                 AvatarStage(
                   height: _stageHeightFor(box.maxHeight, keyboardOpen),
-                  dock: _buildDock(),
+                  dock: _worldMode ? null : _buildDock(),
                   status: IdriciStatusLine(state: _state, text: _statusText),
-                  child: AvatarView(controller: _avatar),
+                  // المجسم الواقعي يبقى حياً في الشجرة (Offstage) ولا يُستبدل؛
+                  // العالم يُرسم فوقه ويُزال عند العودة.
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Offstage(
+                        offstage: _worldMode,
+                        child: AvatarView(controller: _avatar),
+                      ),
+                      if (_worldMode && _world != null) ...[
+                        WorldView(controller: _world!),
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: _buildWorldExitButton(),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
                 Expanded(child: _buildTranscript()),
                 _buildInputBar(),
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  /// زر العودة إلى الواقع: يملكه Flutter (لا الصفحة) فيعمل حتى لو تعطّل العالم.
+  Widget _buildWorldExitButton() {
+    return Material(
+      color: IdriciColors.accent,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: _exitWorld,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Text(
+            'العودة إلى الواقع',
+            style: TextStyle(
+              color: IdriciColors.onAccent,
+              fontWeight: FontWeight.w800,
+              fontSize: 13,
+            ),
+          ),
         ),
       ),
     );
