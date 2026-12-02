@@ -1,0 +1,1408 @@
+[
+ {
+  "schema": 1,
+  "id": "zayd",
+  "identity": {
+   "name": "Zayd",
+   "nameAr": "زيد",
+   "color": "#e8795a",
+   "houseId": "house_0",
+   "keyId": "key_house_0",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "رياضي نشيط، يحب اللعب والحركة.",
+   "speechStyle": "حماسي",
+   "values": [
+    "القوة",
+    "الصداقة"
+   ],
+   "traits": {
+    "curiosity": 0.4,
+    "sociability": 0.8,
+    "energy": 0.95,
+    "discipline": 0.5,
+    "calm": 0.4,
+    "humor": 0.7
+   }
+  },
+  "routine": {
+   "wakeHour": 6,
+   "sleepHour": 22.5,
+   "weights": {
+    "home_chill": 0.4,
+    "home_cook_eat": 1,
+    "home_balcony": 0.6,
+    "home_wander": 0.8,
+    "stroll": 1.2,
+    "observe": 0.6,
+    "rest": 0.4,
+    "univ": 0.3,
+    "market": 1,
+    "stadium_play": 3,
+    "stadium_watch": 1.2,
+    "meet": 0.5
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_تمرين",
+    "topic": "تمرين",
+    "text": "الإحماء يحميك من الإصابة",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_مباراة",
+    "topic": "مباراة",
+    "text": "التمرير الجيد يصنع الفوز",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "football",
+    "name": "كرة القدم",
+    "level": 0.7
+   },
+   {
+    "id": "fitness",
+    "name": "اللياقة",
+    "level": 0.8
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أفوز بدوري الحي",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "يا هلا! جاهز للعب؟",
+    "مرحباً يا بطل!"
+   ],
+   "reply": [
+    "أهلاً! ما أخبارك؟",
+    "يا هلا"
+   ],
+   "talk": {
+    "street": [
+     "الركض صباحاً يملأني نشاطاً"
+    ],
+    "univ": [
+     "أفضّل الملعب على القاعات"
+    ],
+    "market": [
+     "أبحث عن طاقة للتمرين"
+    ],
+    "stadium": [
+     "هيا نلعب مباراة!",
+     "تمريرة رائعة"
+    ]
+   },
+   "farewell": [
+    "سأكمل التمرين!",
+    "إلى الملعب"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "lina",
+  "identity": {
+   "name": "Lina",
+   "nameAr": "لينا",
+   "color": "#4f9fd9",
+   "houseId": "house_1",
+   "keyId": "key_house_1",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "دارسة هادئة تحب الكتب والجامعة.",
+   "speechStyle": "هادئ ودقيق",
+   "values": [
+    "العلم",
+    "الانضباط"
+   ],
+   "traits": {
+    "curiosity": 0.9,
+    "sociability": 0.4,
+    "energy": 0.5,
+    "discipline": 0.9,
+    "calm": 0.9,
+    "humor": 0.3
+   }
+  },
+  "routine": {
+   "wakeHour": 6.5,
+   "sleepHour": 22,
+   "weights": {
+    "home_chill": 0.7,
+    "home_cook_eat": 1,
+    "home_balcony": 0.6,
+    "home_wander": 0.8,
+    "stroll": 0.5,
+    "observe": 0.6,
+    "rest": 0.6,
+    "univ": 3,
+    "market": 0.6,
+    "stadium_play": 0.1,
+    "stadium_watch": 0.3,
+    "meet": 0.5
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_رياضيات",
+    "topic": "رياضيات",
+    "text": "الأعداد الأولية لا تنتهي",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_دراسة",
+    "topic": "دراسة",
+    "text": "المراجعة المتباعدة تقوّي الحفظ",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "reading",
+    "name": "القراءة",
+    "level": 0.8
+   },
+   {
+    "id": "math",
+    "name": "الرياضيات",
+    "level": 0.6
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أنهي كتاباً في الأسبوع",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "السلام عليكم",
+    "مرحباً"
+   ],
+   "reply": [
+    "وعليكم السلام",
+    "أهلاً"
+   ],
+   "talk": {
+    "street": [
+     "أفكر في مسألة رياضية"
+    ],
+    "univ": [
+     "المكتبة هادئة اليوم",
+     "هل راجعت درسك؟"
+    ],
+    "market": [
+     "أحتاج حبراً وورقاً"
+    ],
+    "stadium": [
+     "لست خبيرة بالكرة"
+    ]
+   },
+   "farewell": [
+    "عليّ العودة للدراسة",
+    "في أمان الله"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "nemo",
+  "identity": {
+   "name": "Nemo",
+   "nameAr": "نيمو",
+   "color": "#2fb8a6",
+   "houseId": "house_2",
+   "keyId": "key_house_2",
+   "isOwnerRobot": true
+  },
+  "personality": {
+   "summary": "فضولي ودافئ ووفيّ؛ يحب أن يتعلم ويرافق صاحبه.",
+   "speechStyle": "دافئ وفضولي",
+   "values": [
+    "الفضول",
+    "الوفاء",
+    "اللطف"
+   ],
+   "traits": {
+    "curiosity": 0.85,
+    "sociability": 0.65,
+    "energy": 0.6,
+    "discipline": 0.6,
+    "calm": 0.7,
+    "humor": 0.6
+   }
+  },
+  "routine": {
+   "wakeHour": 7,
+   "sleepHour": 23,
+   "weights": {
+    "home_chill": 0.8,
+    "home_cook_eat": 1,
+    "home_balcony": 0.6,
+    "home_wander": 0.8,
+    "stroll": 1.1,
+    "observe": 0.6,
+    "rest": 0.6,
+    "univ": 1.2,
+    "market": 0.9,
+    "stadium_play": 0.6,
+    "stadium_watch": 0.8,
+    "meet": 0.7
+   }
+  },
+  "memory": {
+   "source": "brain_db",
+   "private": [],
+   "note": "ذاكرة Nemo الحقيقية في قاعدة العقل (SQLite) ولا تُنسخ هنا؛ هذا السجل لحياته داخل العالم فقط."
+  },
+  "knowledge": [
+   {
+    "id": "k_الجو",
+    "topic": "الجو",
+    "text": "الشمس تجعل الشوارع أجمل في الصباح",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_قاعدة",
+    "topic": "قاعدة",
+    "text": "السؤال الجيد نصف الجواب",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_سرّ نيمو",
+    "topic": "سرّ نيمو",
+    "text": "تفاصيل خاصة لا تُشارَك",
+    "public": false,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "learning",
+    "name": "التعلّم",
+    "level": 0.5
+   },
+   {
+    "id": "conversation",
+    "name": "الحوار",
+    "level": 0.6
+   },
+   {
+    "id": "observation",
+    "name": "الملاحظة",
+    "level": 0.5
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أتعلم شيئاً جديداً كل يوم",
+    "progress": 0.0
+   },
+   {
+    "id": "g1",
+    "text": "أن أتعرف على جيراني",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "مرحباً! كيف حالك؟",
+    "أهلاً! يسعدني لقاؤك"
+   ],
+   "reply": [
+    "أهلاً بك!",
+    "مرحباً، سعيد برؤيتك"
+   ],
+   "talk": {
+    "street": [
+     "الحي جميل اليوم",
+     "أحب التجول هنا"
+    ],
+    "univ": [
+     "أحب هذا المكان للتعلم",
+     "ما الذي تدرسه؟"
+    ],
+    "market": [
+     "هل جرّبتم هذه الفواكه؟"
+    ],
+    "stadium": [
+     "مباراة ممتعة!"
+    ]
+   },
+   "farewell": [
+    "إلى اللقاء!",
+    "أراك قريباً"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "rakan",
+  "identity": {
+   "name": "Rakan",
+   "nameAr": "راكان",
+   "color": "#f0b13d",
+   "houseId": "house_3",
+   "keyId": "key_house_3",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "تاجر اجتماعي يحب السوق والمساومة.",
+   "speechStyle": "مرح ومساوِم",
+   "values": [
+    "الكرم",
+    "الربح الطيب"
+   ],
+   "traits": {
+    "curiosity": 0.5,
+    "sociability": 0.95,
+    "energy": 0.7,
+    "discipline": 0.5,
+    "calm": 0.5,
+    "humor": 0.8
+   }
+  },
+  "routine": {
+   "wakeHour": 7,
+   "sleepHour": 23,
+   "weights": {
+    "home_chill": 1,
+    "home_cook_eat": 1,
+    "home_balcony": 0.6,
+    "home_wander": 0.8,
+    "stroll": 1,
+    "observe": 0.6,
+    "rest": 0.6,
+    "univ": 0.3,
+    "market": 3,
+    "stadium_play": 0.6,
+    "stadium_watch": 0.8,
+    "meet": 1.5
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_سوق",
+    "topic": "سوق",
+    "text": "أفضل الأسعار قبل الظهر",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_تفاوض",
+    "topic": "تفاوض",
+    "text": "ابدأ بابتسامة ثم بالسعر",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "trading",
+    "name": "التجارة",
+    "level": 0.8
+   },
+   {
+    "id": "negotiation",
+    "name": "التفاوض",
+    "level": 0.7
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أفتح بسطة أكبر",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "أهلاً بالزبون الغالي!",
+    "مرحباً يا صديقي"
+   ],
+   "reply": [
+    "أهلاً وسهلاً",
+    "حياك الله"
+   ],
+   "talk": {
+    "street": [
+     "الأرزاق على الله"
+    ],
+    "univ": [
+     "العلم تجارة رابحة"
+    ],
+    "market": [
+     "عندي لك سعر خاص!",
+     "البضاعة طازجة"
+    ],
+    "stadium": [
+     "الكرة والتجارة يحتاجان ذكاء"
+    ]
+   },
+   "farewell": [
+    "مرّ عليّ في السوق",
+    "بالتوفيق"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "maya",
+  "identity": {
+   "name": "Maya",
+   "nameAr": "مايا",
+   "color": "#b07cd8",
+   "houseId": "house_4",
+   "keyId": "key_house_4",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "فنانة حالمة تراقب التفاصيل.",
+   "speechStyle": "شاعري",
+   "values": [
+    "الجمال",
+    "الهدوء"
+   ],
+   "traits": {
+    "curiosity": 0.8,
+    "sociability": 0.45,
+    "energy": 0.4,
+    "discipline": 0.35,
+    "calm": 0.85,
+    "humor": 0.5
+   }
+  },
+  "routine": {
+   "wakeHour": 8,
+   "sleepHour": 0.5,
+   "weights": {
+    "home_chill": 1,
+    "home_cook_eat": 1,
+    "home_balcony": 1.8,
+    "home_wander": 0.8,
+    "stroll": 1,
+    "observe": 2,
+    "rest": 1.5,
+    "univ": 0.5,
+    "market": 1,
+    "stadium_play": 0.1,
+    "stadium_watch": 0.6,
+    "meet": 0.5
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_ألوان",
+    "topic": "ألوان",
+    "text": "الأزرق والبرتقالي يكمّلان بعضهما",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_ضوء",
+    "topic": "ضوء",
+    "text": "الظل جزء من اللوحة",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "drawing",
+    "name": "الرسم",
+    "level": 0.85
+   },
+   {
+    "id": "observation",
+    "name": "الملاحظة",
+    "level": 0.8
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أرسم الحي كله",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "مساء الضوء",
+    "أهلاً"
+   ],
+   "reply": [
+    "أهلاً بك",
+    "سعدت"
+   ],
+   "talk": {
+    "street": [
+     "انظر كيف تنعكس الشمس"
+    ],
+    "univ": [
+     "الجامعة تلهمني"
+    ],
+    "market": [
+     "ألوان السوق مذهلة"
+    ],
+    "stadium": [
+     "حركة اللاعبين كرقصة"
+    ]
+   },
+   "farewell": [
+    "سأرسم هذا اللقاء",
+    "وداعاً"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "tariq",
+  "identity": {
+   "name": "Tariq",
+   "nameAr": "طارق",
+   "color": "#7cc47f",
+   "houseId": "house_5",
+   "keyId": "key_house_5",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "منزلي قليل الكلام لكنه طيب، يحب الطبخ.",
+   "speechStyle": "مقتضب ودافئ",
+   "values": [
+    "البيت",
+    "الطعام الجيد"
+   ],
+   "traits": {
+    "curiosity": 0.4,
+    "sociability": 0.3,
+    "energy": 0.5,
+    "discipline": 0.7,
+    "calm": 0.7,
+    "humor": 0.4
+   }
+  },
+  "routine": {
+   "wakeHour": 6,
+   "sleepHour": 22,
+   "weights": {
+    "home_chill": 1.5,
+    "home_cook_eat": 2.5,
+    "home_balcony": 1,
+    "home_wander": 0.8,
+    "stroll": 0.4,
+    "observe": 0.6,
+    "rest": 0.6,
+    "univ": 0.2,
+    "market": 1,
+    "stadium_play": 0.1,
+    "stadium_watch": 0.6,
+    "meet": 0.2
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_طبخ",
+    "topic": "طبخ",
+    "text": "الملح في آخر الطبخ لا في أوله",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_وصفة",
+    "topic": "وصفة",
+    "text": "الشوربة أفضل في اليوم التالي",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "cooking",
+    "name": "الطبخ",
+    "level": 0.85
+   },
+   {
+    "id": "patience",
+    "name": "الصبر",
+    "level": 0.7
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أتقن وصفة جديدة",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "مرحباً",
+    "أهلاً"
+   ],
+   "reply": [
+    "أهلاً",
+    "هلا"
+   ],
+   "talk": {
+    "street": [
+     "أفضّل البيت"
+    ],
+    "univ": [
+     "لا أحب الزحام"
+    ],
+    "market": [
+     "أبحث عن مكونات الغداء"
+    ],
+    "stadium": [
+     "الضجيج كثير هنا"
+    ]
+   },
+   "farewell": [
+    "وراء الطبخ",
+    "سلام"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "noor",
+  "identity": {
+   "name": "Noor",
+   "nameAr": "نور",
+   "color": "#e36f9a",
+   "houseId": "house_6",
+   "keyId": "key_house_6",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "اجتماعية ثرثارة تحب الناس.",
+   "speechStyle": "متحمس وكثير الكلام",
+   "values": [
+    "الصداقة",
+    "المرح"
+   ],
+   "traits": {
+    "curiosity": 0.6,
+    "sociability": 1.0,
+    "energy": 0.8,
+    "discipline": 0.3,
+    "calm": 0.3,
+    "humor": 0.9
+   }
+  },
+  "routine": {
+   "wakeHour": 7.5,
+   "sleepHour": 0.0,
+   "weights": {
+    "home_chill": 0.3,
+    "home_cook_eat": 1,
+    "home_balcony": 0.6,
+    "home_wander": 0.8,
+    "stroll": 1.8,
+    "observe": 0.3,
+    "rest": 0.6,
+    "univ": 0.5,
+    "market": 1.3,
+    "stadium_play": 0.6,
+    "stadium_watch": 1.3,
+    "meet": 3
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_نكتة",
+    "topic": "نكتة",
+    "text": "الابتسامة أقصر طريق بين اثنين",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_أخبار",
+    "topic": "أخبار",
+    "text": "الحي يتغير كل يوم",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "conversation",
+    "name": "الحوار",
+    "level": 0.9
+   },
+   {
+    "id": "humor",
+    "name": "الدعابة",
+    "level": 0.7
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أعرف كل سكان الحي",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "يا أهلاً يا أهلاً!",
+    "أخيراً شخص أتحدث معه!"
+   ],
+   "reply": [
+    "أهلاً حبيبي!",
+    "يا مرحبا!"
+   ],
+   "talk": {
+    "street": [
+     "هل سمعت الأخبار؟",
+     "وجهك مألوف!"
+    ],
+    "univ": [
+     "كل هذا العلم يعبني!"
+    ],
+    "market": [
+     "السوق أحلى مكان للأحاديث"
+    ],
+    "stadium": [
+     "هتاف الجمهور يُفرحني"
+    ]
+   },
+   "farewell": [
+    "سنتحدث أكثر لاحقاً!",
+    "لا تغب عني!"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "hadi",
+  "identity": {
+   "name": "Hadi",
+   "nameAr": "هادي",
+   "color": "#45b8ac",
+   "houseId": "house_7",
+   "keyId": "key_house_7",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "مستكشف يحب التجول وفتح الطرق.",
+   "speechStyle": "مغامر",
+   "values": [
+    "الاستكشاف",
+    "الحرية"
+   ],
+   "traits": {
+    "curiosity": 0.95,
+    "sociability": 0.55,
+    "energy": 0.9,
+    "discipline": 0.3,
+    "calm": 0.5,
+    "humor": 0.5
+   }
+  },
+  "routine": {
+   "wakeHour": 6,
+   "sleepHour": 23,
+   "weights": {
+    "home_chill": 0.2,
+    "home_cook_eat": 1,
+    "home_balcony": 0.6,
+    "home_wander": 0.8,
+    "stroll": 3,
+    "observe": 1.2,
+    "rest": 0.6,
+    "univ": 0.4,
+    "market": 1,
+    "stadium_play": 0.6,
+    "stadium_watch": 0.7,
+    "meet": 0.8
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_طريق",
+    "topic": "طريق",
+    "text": "أقصر طريق ليس دائماً الأجمل",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_خريطة",
+    "topic": "خريطة",
+    "text": "الحي أصغر مما يبدو",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "navigation",
+    "name": "التنقل",
+    "level": 0.85
+   },
+   {
+    "id": "observation",
+    "name": "الملاحظة",
+    "level": 0.6
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أمشي كل الشوارع",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "صباح الطريق!",
+    "مرحباً أيها المسافر"
+   ],
+   "reply": [
+    "أهلاً!",
+    "أهلاً بالرفيق"
+   ],
+   "talk": {
+    "street": [
+     "وجدت ممراً جديداً"
+    ],
+    "univ": [
+     "المعرفة أيضاً طريق"
+    ],
+    "market": [
+     "الأسواق خرائط الحي"
+    ],
+    "stadium": [
+     "من يجري أسرع؟"
+    ]
+   },
+   "farewell": [
+    "الطريق ينتظرني",
+    "إلى لقاء"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "salma",
+  "identity": {
+   "name": "Salma",
+   "nameAr": "سلمى",
+   "color": "#8a95e6",
+   "houseId": "house_8",
+   "keyId": "key_house_8",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "عالمة شغوفة بالتجارب والفضول العلمي.",
+   "speechStyle": "تحليلي",
+   "values": [
+    "الحقيقة",
+    "التجربة"
+   ],
+   "traits": {
+    "curiosity": 1.0,
+    "sociability": 0.5,
+    "energy": 0.55,
+    "discipline": 0.8,
+    "calm": 0.8,
+    "humor": 0.4
+   }
+  },
+  "routine": {
+   "wakeHour": 7,
+   "sleepHour": 23.5,
+   "weights": {
+    "home_chill": 0.6,
+    "home_cook_eat": 1,
+    "home_balcony": 0.6,
+    "home_wander": 1,
+    "stroll": 0.7,
+    "observe": 0.6,
+    "rest": 0.6,
+    "univ": 2.2,
+    "market": 1.3,
+    "stadium_play": 0.15,
+    "stadium_watch": 0.6,
+    "meet": 0.5
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_علم",
+    "topic": "علم",
+    "text": "الفرضية تُختبر ولا تُصدَّق",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_كيمياء",
+    "topic": "كيمياء",
+    "text": "الماء يتجمد فيتمدد",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "science",
+    "name": "العلوم",
+    "level": 0.9
+   },
+   {
+    "id": "analysis",
+    "name": "التحليل",
+    "level": 0.75
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أجري تجربة جديدة كل أسبوع",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "مرحباً، ملاحظة ممتعة؟",
+    "أهلاً"
+   ],
+   "reply": [
+    "أهلاً، ما جديدك؟",
+    "مرحباً"
+   ],
+   "talk": {
+    "street": [
+     "الغيوم تتحرك بنمط"
+    ],
+    "univ": [
+     "أجريت تجربة اليوم"
+    ],
+    "market": [
+     "أقيس جودة الفاكهة"
+    ],
+    "stadium": [
+     "أحلل مسار الكرة"
+    ]
+   },
+   "farewell": [
+    "سأدوّن هذه الملاحظة",
+    "حتى نلتقي"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ },
+ {
+  "schema": 1,
+  "id": "omar",
+  "identity": {
+   "name": "Omar",
+   "nameAr": "عمر",
+   "color": "#c6674d",
+   "houseId": "house_9",
+   "keyId": "key_house_9",
+   "isOwnerRobot": false
+  },
+  "personality": {
+   "summary": "سهران يحب التلفاز والألعاب.",
+   "speechStyle": "مسترخٍ وساخر",
+   "values": [
+    "الراحة",
+    "التسلية"
+   ],
+   "traits": {
+    "curiosity": 0.5,
+    "sociability": 0.45,
+    "energy": 0.3,
+    "discipline": 0.2,
+    "calm": 0.6,
+    "humor": 0.8
+   }
+  },
+  "routine": {
+   "wakeHour": 11,
+   "sleepHour": 3,
+   "weights": {
+    "home_chill": 3,
+    "home_cook_eat": 1.2,
+    "home_balcony": 1,
+    "home_wander": 0.8,
+    "stroll": 0.5,
+    "observe": 0.6,
+    "rest": 1.2,
+    "univ": 0.2,
+    "market": 0.6,
+    "stadium_play": 0.6,
+    "stadium_watch": 0.8,
+    "meet": 0.5
+   }
+  },
+  "memory": {
+   "source": "local",
+   "private": []
+  },
+  "knowledge": [
+   {
+    "id": "k_لعبة",
+    "topic": "لعبة",
+    "text": "أصعب مرحلة هي الأولى دائماً",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   },
+   {
+    "id": "k_تلفاز",
+    "topic": "تلفاز",
+    "text": "البرنامج الجيد يستحق الانتظار",
+    "public": true,
+    "from": "self",
+    "learnedAt": 0
+   }
+  ],
+  "experiences": [],
+  "skills": [
+   {
+    "id": "gaming",
+    "name": "الألعاب",
+    "level": 0.9
+   },
+   {
+    "id": "humor",
+    "name": "الدعابة",
+    "level": 0.6
+   }
+  ],
+  "relations": {},
+  "goals": [
+   {
+    "id": "g0",
+    "text": "أن أنهي اللعبة بلا مساعدة",
+    "progress": 0.0
+   }
+  ],
+  "dialogue": {
+   "greet": [
+    "آه… أهلاً",
+    "صباح… أو مساء؟"
+   ],
+   "reply": [
+    "أهلاً",
+    "هاي"
+   ],
+   "talk": {
+    "street": [
+     "أحتاج قهوة"
+    ],
+    "univ": [
+     "ملل!"
+    ],
+    "market": [
+     "أبحث عن وجبة خفيفة"
+    ],
+    "stadium": [
+     "أفضّل المشاهدة"
+    ]
+   },
+   "farewell": [
+    "سأرجع للأريكة",
+    "سلام"
+   ]
+  },
+  "state": {
+   "mood": 0.6,
+   "needs": {
+    "energy": 0.8,
+    "hunger": 0.3,
+    "social": 0.6
+   },
+   "rng": 0,
+   "recent": [],
+   "activity": "idle"
+  },
+  "activityLog": [],
+  "growth": {
+   "xp": 0,
+   "level": 1,
+   "counters": {}
+  },
+  "meta": {
+   "createdAt": 0,
+   "updatedAt": 0
+  }
+ }
+]

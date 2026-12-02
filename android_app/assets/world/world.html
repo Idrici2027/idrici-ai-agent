@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>عالم Idrici</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0f1722;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Arabic",sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #gl{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+  #overlay{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  .tag{position:absolute;left:0;top:0;white-space:nowrap;font-size:11px;font-weight:700;padding:2px 7px;border-radius:9px;color:#fff;background:rgba(18,26,38,.72);border:1.5px solid var(--c,#fff);will-change:transform;display:none}
+  .tag.house{background:rgba(255,255,255,.82);color:#1b2433;font-size:10.5px}
+  .tag.place{background:rgba(27,36,51,.82);font-size:12px;border-color:#fff3}
+  .tag.name{font-size:10.5px;padding:1px 6px;background:var(--c,#2fb8a6);border-color:#fff8;color:#10202a}
+  .bubble{position:absolute;left:0;top:0;max-width:190px;white-space:normal;text-align:center;font-size:12.5px;line-height:1.35;padding:6px 10px;border-radius:14px;background:#fff;color:#1b2433;box-shadow:0 3px 10px #0005;will-change:transform,opacity;display:none}
+  .bubble:after{content:"";position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#fff}
+  .bubble i{font-style:normal;font-size:9px;opacity:.55;margin-inline-start:5px}
+  .bubble.ai{background:#2fb8a6;color:#04201c;font-weight:600}
+  .bubble.ai:after{border-top-color:#2fb8a6}
+  .bubble.thinking{background:#fff;letter-spacing:3px;animation:pulse 1s infinite}
+  @keyframes pulse{50%{opacity:.55}}
+  .badge{position:absolute;left:0;top:0;font-size:15px;will-change:transform;display:none;filter:drop-shadow(0 1px 2px #0008)}
+  #hud{position:absolute;inset:0;pointer-events:none}
+  .row{position:absolute;display:flex;gap:6px;pointer-events:auto}
+  #top{top:46px;right:8px;flex-wrap:wrap;max-width:calc(100% - 60px)}
+  .btn{border:0;border-radius:14px;padding:7px 11px;font-size:12.5px;font-weight:700;color:#e9f1fb;background:rgba(18,26,38,.78);backdrop-filter:blur(4px);font-family:inherit}
+  .btn.on{background:#2fb8a6;color:#04201c}
+  .btn.sq{width:34px;padding:7px 0;text-align:center;font-size:16px;line-height:1}
+  #clock{position:absolute;top:8px;left:8px;font-size:12px;font-weight:700;color:#e9f1fb;background:rgba(18,26,38,.72);padding:6px 10px;border-radius:12px;pointer-events:none}
+  #zoom{left:8px;top:46px;flex-direction:column}
+  #card{display:none;position:absolute;left:8px;right:8px;bottom:8px;background:rgba(18,26,38,.88);color:#e9f1fb;border-radius:16px;padding:10px 12px;pointer-events:auto;backdrop-filter:blur(6px)}
+  #cardName{font-size:15px;font-weight:800;border-inline-start:5px solid var(--c,#2fb8a6);padding-inline-start:8px}
+  #cardAct{font-size:13px;margin-top:3px;color:#9fe8de}
+  #cardSub{font-size:11.5px;margin-top:3px;opacity:.75}
+  #cardBtns{display:flex;gap:6px;margin-top:8px}
+  #legend{position:absolute;right:8px;bottom:8px;font-size:10.5px;color:#d7e3f2;background:rgba(18,26,38,.7);padding:5px 9px;border-radius:10px;pointer-events:none;transition:opacity 1s}
+  #msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cfe1f5;font-size:14px;text-align:center;padding:24px;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="overlay"></div>
+<div id="hud">
+  <div id="clock">🕒 --:--</div>
+  <div class="row" id="top">
+    <button class="btn on" id="bOver">🌍 الحي</button>
+    <button class="btn" id="bNemo">🎯 تابع Nemo</button>
+    <button class="btn" id="bHouse">🏠 بيت Nemo</button>
+  </div>
+  <div class="row" id="zoom">
+    <button class="btn sq" id="bIn">＋</button>
+    <button class="btn sq" id="bOut">－</button>
+  </div>
+  <div id="card">
+    <div id="cardName"></div><div id="cardAct"></div><div id="cardSub"></div>
+    <div id="cardBtns">
+      <button class="btn" id="cFollow">🎯 متابعة</button>
+      <button class="btn" id="cHouse">🏠 المنزل</button>
+      <button class="btn" id="cClose">إغلاق</button>
+    </div>
+  </div>
+  <div id="legend">⚙ حوار آلي بقواعد محلية · ✦ ردّ Nemo من نظام المحادثة</div>
+  <div id="msg">جارٍ تحميل العالم…</div>
+</div>
+<script src="world_layout.js"></script>
+<script src="world_engine.js"></script>
+<script src="world_render.js"></script>
+<script>
+(function () {
+  function post(m) { try { if (window.WorldBridge && window.WorldBridge.postMessage) window.WorldBridge.postMessage(m); } catch (e) {} }
+  var msg = document.getElementById('msg');
+  function fail(t) { msg.style.display = 'flex'; msg.textContent = 'تعذّر تشغيل العالم الافتراضي: ' + t; post('error:' + t); }
+  window.addEventListener('error', function (e) { post('error:js:' + (e && e.message)); });
+  try {
+    if (!window.WorldLayout || !window.WorldEngine || !window.WorldRender) throw new Error('scripts');
+    var app = window.WorldRender.create({ document: document, window: window, canvas: document.getElementById('gl'), bridge: post });
+    window.world = {
+      load: function (j) { app.load(j); msg.style.display = 'none'; setTimeout(function () { var l = document.getElementById('legend'); if (l) l.style.opacity = 0; }, 9000); app.setActive(true); },
+      setActive: function (v) { window.__want = !!v; app.setActive(v); }, flush: app.flush,
+      nemoCall: app.nemoCall, nemoReply: app.nemoReply, nemoRelease: app.nemoRelease,
+      follow: app.follow, overview: app.overview
+    };
+    window.__want = true;
+    document.addEventListener('visibilitychange', function () { if (document.hidden) app.setActive(false); else if (window.__want) app.setActive(true); });
+    post('page_ready');
+  } catch (e) { fail(String(e && e.message || e)); }
+})();
+</script>
+</body>
+</html>
