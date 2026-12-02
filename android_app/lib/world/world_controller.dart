@@ -1,0 +1,166 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'world_store.dart';
+
+enum WorldStatus { idle, loading, ready, error }
+
+/// يملك WebView العالم الافتراضي. يُنشأ كسولاً عند أول دخول للعالم فقط،
+/// فلا يكلّف فتح التطبيق ولا المحادثة ولا الميكروفون شيئاً.
+///
+/// كل فشل هنا يبقى محصوراً: يتحول إلى `status = error` مع رسالة، ويظل زر
+/// «العودة إلى الواقع» يعمل. لا شيء يرمي إلى بقية التطبيق.
+class WorldController {
+  WorldController({WorldStore? store}) : _store = store ?? WorldStore();
+
+  final WorldStore _store;
+  WebViewController? _web;
+  Timer? _loadTimeout;
+  bool _disposed = false;
+  bool _pageLoaded = false;
+
+  final ValueNotifier<WorldStatus> status =
+      ValueNotifier<WorldStatus>(WorldStatus.idle);
+  String errorText = '';
+
+  WebViewController get web => _web!;
+  bool get started => _web != null;
+
+  /// يبدأ التحميل مرة واحدة؛ الاستدعاءات التالية تعيد التفعيل فقط.
+  void activate() {
+    if (_disposed) return;
+    if (_web == null) {
+      _start();
+    } else {
+      _run('window.world && window.world.setActive && window.world.setActive(true)');
+    }
+  }
+
+  /// عند الخروج من العالم أو إيقاف التطبيق: يحفظ ويوقف حلقة الرسم.
+  void deactivate() {
+    if (_disposed || _web == null) return;
+    _run('window.world && window.world.setActive && window.world.setActive(false)');
+  }
+
+  void _start() {
+    status.value = WorldStatus.loading;
+    final c = WebViewController();
+    _web = c;
+    c
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFF0F1722))
+      ..addJavaScriptChannel('WorldBridge', onMessageReceived: (m) {
+        unawaited(_onMessage(m.message));
+      })
+      ..setNavigationDelegate(NavigationDelegate(
+        onPageFinished: (_) => unawaited(_onPageFinished()),
+      ));
+    _loadTimeout = Timer(const Duration(seconds: 20), () {
+      if (status.value == WorldStatus.loading) _fail('timeout');
+    });
+    unawaited(c.loadFlutterAsset('assets/world/world.html'));
+  }
+
+  Future<void> _onPageFinished() async {
+    if (_disposed || _pageLoaded) return;
+    _pageLoaded = true;
+    try {
+      final payload = await _store.loadPayload();
+      // jsonEncode يهرّب الحمولة كنص JS آمن.
+      await _web!.runJavaScript('window.world && window.world.load(${jsonEncode(payload)})');
+    } catch (e) {
+      _fail('load:$e');
+    }
+  }
+
+  Future<void> _onMessage(String msg) async {
+    if (_disposed) return;
+    if (msg == 'ready') {
+      _loadTimeout?.cancel();
+      status.value = WorldStatus.ready;
+    } else if (msg.startsWith('save:')) {
+      try {
+        await _store.savePayload(msg.substring(5));
+      } catch (_) {
+        // الحفظ best-effort: لا يعطّل العالم ولا المحادثة.
+      }
+    } else if (msg.startsWith('error:')) {
+      _fail(msg.substring(6));
+    }
+  }
+
+  void _fail(String why) {
+    if (_disposed) return;
+    _loadTimeout?.cancel();
+    errorText = why;
+    status.value = WorldStatus.error;
+  }
+
+  void _run(String js) {
+    final w = _web;
+    if (w == null || _disposed) return;
+    unawaited(w.runJavaScript(js).catchError((_) {}));
+  }
+
+  // ---- ربط المحادثة: لا عقل منفصل. نظام المحادثة الحالي هو الذي يجيب.
+
+  /// المستخدم أرسل رسالة: Nemo يتوقف ويستمع.
+  void nemoCall() => _run('window.world && window.world.nemoCall && window.world.nemoCall()');
+
+  /// وصل ردّ نظام المحادثة: يظهر فوق رأس Nemo ثم يعود لنشاطه.
+  void nemoReply(String text) => _run(
+      'window.world && window.world.nemoReply && window.world.nemoReply(${jsonEncode(text)})');
+
+  /// فشل الطلب أو لم يأتِ ردّ: يعود Nemo لنشاطه (لا أثر إن كان الرد قد وصل).
+  void nemoRelease() =>
+      _run('window.world && window.world.nemoRelease && window.world.nemoRelease()');
+
+  void dispose() {
+    if (_disposed) return;
+    _run('window.world && window.world.flush && window.world.flush()');
+    _disposed = true;
+    _loadTimeout?.cancel();
+    status.dispose();
+  }
+}
+
+/// واجهة العالم داخل منصّة المجسم. تعرض حالة التحميل/الخطأ فوق الصفحة.
+class WorldView extends StatelessWidget {
+  const WorldView({super.key, required this.controller});
+
+  final WorldController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!controller.started) return const SizedBox.shrink();
+    return ValueListenableBuilder<WorldStatus>(
+      valueListenable: controller.status,
+      builder: (context, status, _) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            WebViewWidget(controller: controller.web),
+            if (status == WorldStatus.error)
+              ColoredBox(
+                color: const Color(0xEE0F1722),
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'تعذّر تشغيل العالم الافتراضي.\nالتطبيق الأصلي سليم — اضغط «العودة إلى الواقع».\n(${controller.errorText})',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Color(0xFFE9F1FB), fontSize: 13, height: 1.5),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
