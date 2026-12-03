@@ -37,6 +37,11 @@ jobs:
         with:
           flutter-version: '3.50.1'
 
+      - name: Install Android SDK 36
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36"
+
       - name: Verify required project files
         run: |
           test -f android_app/pubspec.yaml
@@ -57,6 +62,39 @@ jobs:
       - name: Generate Android platform project
         working-directory: android_app
         run: flutter create --platforms=android --project-name idrici_ai .
+
+      - name: Set Android compile SDK 36
+        working-directory: android_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gradle = Path("android/app/build.gradle.kts")
+          if not gradle.is_file():
+              gradle = Path("android/app/build.gradle")
+
+          if not gradle.is_file():
+              raise SystemExit("Android app Gradle file was not generated.")
+
+          text = gradle.read_text(encoding="utf-8")
+
+          patterns = [
+              r'compileSdk\s*=\s*flutter\.compileSdkVersion',
+              r'compileSdkVersion\s+flutter\.compileSdkVersion',
+              r'compileSdk\s+flutter\.compileSdkVersion',
+          ]
+
+          for pattern in patterns:
+              text, count = re.subn(pattern, "compileSdk = 36", text, count=1)
+              if count:
+                  break
+          else:
+              raise SystemExit("Could not find Flutter compileSdk setting.")
+
+          gradle.write_text(text, encoding="utf-8")
+          print("Android compileSdk successfully set to 36.")
+          PY
 
       - name: Clean generated build outputs
         working-directory: android_app
