@@ -59,5 +59,18 @@ for k in ['identity', 'personality', 'routine', 'memory', 'knowledge', 'experien
     ok(all(k in r for r in seed), f'every record has "{k}"')
 ok(len({json.dumps(r['personality']['traits'], sort_keys=True) for r in seed}) == 10, 'personality traits differ per robot')
 engines = [f for f in os.listdir(os.path.join(ROOT, 'assets/world')) if f.endswith('.js')]
-ok(sorted(engines) == ['world_engine.js', 'world_layout.js', 'world_render.js'], 'exactly one engine/layout/renderer (no per-robot code copies)')
+ok(sorted(engines) == ['world_agents_ui.js', 'world_curriculum.js', 'world_engine.js', 'world_layout.js', 'world_render.js', 'world_society.js'], 'one engine/layout/renderer + shared society modules (no per-robot code copies)')
+
+# --- المجتمع الافتراضي (aat2)
+html = rd('assets/world/world.html'); home = rd('lib/home_screen.dart')
+for f in ['world_curriculum.js', 'world_society.js', 'world_agents_ui.js']:
+    ok(f in html, 'world.html loads ' + f)
+ok('bExp' in html and 'bCol' in html and 'id="score"' in html, 'world.html has expand/collapse buttons and scoreboard')
+ok('_openAgents' in home and 'IdriciIcons.agents' in home, 'home_screen has the Agents button next to the brain button')
+ia, ib = home.index("tooltip: 'الوكلاء'"), home.index("tooltip: 'مخ الوكيل'")
+ok(0 < ib - ia < 300, 'Agents button sits directly beside the brain button')
+ok('worldLifeWire' in home and 'WorldBrainSink' in home, 'Nemo world-life reaches chat and the local brain')
+ok('_worldExpanded' in home, 'expand/collapse is a layout change (same WebView, no reload)')
+ok(os.path.exists(os.path.join(ROOT, 'lib/world/world_brain_sink.dart')) and os.path.exists(os.path.join(ROOT, 'lib/world/world_life_context.dart')), 'Dart bridges exist')
+ok("fetchUniversityLessons" in rd('lib/chat_api.dart') and '/university/lessons' in rd('../backend/main.py'), 'university sync: phone -> server endpoint')
 sys.exit(1 if fails else 0)
