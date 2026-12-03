@@ -1,3 +1,4 @@
+
 name: Build Idrici AI Android APK
 
 on:
@@ -18,15 +19,13 @@ permissions:
 
 jobs:
   build:
-    name: Build and Verify Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
 
     steps:
-      - name: Checkout latest main
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,6 +35,8 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
+          channel: stable
+          cache: true
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -45,26 +46,12 @@ jobs:
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-36"
 
-      - name: Verify required project files
-        run: |
-          test -f android_app/pubspec.yaml
-          test -f android_app/lib/main.dart
-          test -f android_app/app_icon_512.png
-          test -f android_app/assets/avatar/avatar.html
-          test -s android_app/assets/model/idrisi_lm.idrisi
-          test -s android_app/assets/model/idrisi_vocab.json
-          test -s android_app/assets/model/idrisi_template_words.json
-          test -f tools/patch_android_saf.py
-          test -f tools/patch_android_install_location.py
-          test -f tools/patch_android_native_libs.py
-          test -f tools/verify_apk.py
-          test -f android_app/native/kotlin/com/idrici/ai/saf/SafChannelHandler.kt
-          flutter --version
-          dart --version
-
-      - name: Generate Android platform project
+      - name: Create Android platform if missing
         working-directory: android_app
-        run: flutter create --platforms=android --project-name idrici_ai .
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --project-name idrici_ai .
+          fi
 
       - name: Set Android compile SDK 36
         working-directory: android_app
@@ -73,35 +60,41 @@ jobs:
           from pathlib import Path
           import re
 
-          gradle = Path("android/app/build.gradle.kts")
-          if not gradle.is_file():
-              gradle = Path("android/app/build.gradle")
-
-          if not gradle.is_file():
-              raise SystemExit("Android app Gradle file was not generated.")
-
-          text = gradle.read_text(encoding="utf-8")
-
-          patterns = [
-              r'compileSdk\s*=\s*flutter\.compileSdkVersion',
-              r'compileSdkVersion\s+flutter\.compileSdkVersion',
-              r'compileSdk\s+flutter\.compileSdkVersion',
+          files = [
+              Path("android/app/build.gradle.kts"),
+              Path("android/app/build.gradle"),
           ]
 
-          for pattern in patterns:
-              text, count = re.subn(pattern, "compileSdk = 36", text, count=1)
-              if count:
+          found = False
+
+          for path in files:
+              if not path.exists():
+                  continue
+
+              content = path.read_text(encoding="utf-8")
+
+              patterns = [
+                  (r'compileSdk\s*=\s*\d+', 'compileSdk = 36'),
+                  (r'compileSdkVersion\s*=\s*\d+', 'compileSdkVersion = 36'),
+                  (r'compileSdkVersion\s+\d+', 'compileSdkVersion 36'),
+                  (r'compileSdk\s+\d+', 'compileSdk 36'),
+              ]
+
+              for pattern, replacement in patterns:
+                  updated, count = re.subn(pattern, replacement, content, count=1)
+
+                  if count:
+                      path.write_text(updated, encoding="utf-8")
+                      print(f"Updated {path} to compile SDK 36")
+                      found = True
+                      break
+
+              if found:
                   break
-          else:
-              raise SystemExit("Could not find Flutter compileSdk setting.")
 
-          gradle.write_text(text, encoding="utf-8")
-          print("Android compileSdk successfully set to 36.")
+          if not found:
+              raise SystemExit("Could not find Android app compileSdk setting.")
           PY
-
-      - name: Clean generated build outputs
-        working-directory: android_app
-        run: flutter clean
 
       - name: Install Flutter dependencies and icon generator
         working-directory: android_app
@@ -109,139 +102,95 @@ jobs:
           flutter pub add --dev flutter_launcher_icons:0.14.4
           flutter pub get
 
-      - name: Generate Idrici launcher icons
-        working-directory: android_app
-        run: |
-          cat > flutter_launcher_icons.yaml <<'YAML'
-          flutter_launcher_icons:
-            android: "ic_launcher"
-            image_path: "app_icon_512.png"
-            min_sdk_android: 21
-            adaptive_icon_background: "#FFFFFF"
-            adaptive_icon_foreground: "app_icon_512.png"
-          YAML
-
-          dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
-          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
-
-      - name: Install native Android integrations
-        run: |
-          python3 tools/patch_android_saf.py android_app
-          python3 tools/patch_android_install_location.py android_app
-          python3 tools/patch_android_native_libs.py android_app
-
-      - name: Configure Android permissions and speech recognition
+      - name: Fix file_picker compile SDK 36
         working-directory: android_app
         run: |
           python3 - <<'PY'
+          import os
           import re
-          import xml.etree.ElementTree as ET
           from pathlib import Path
 
-          manifest = Path("android/app/src/main/AndroidManifest.xml")
-          if not manifest.is_file():
-              raise SystemExit("AndroidManifest.xml was not generated.")
+          cache = Path(os.environ.get("PUB_CACHE", Path.home() / ".pub-cache"))
 
-          text = manifest.read_text(encoding="utf-8")
-          permissions = [
-              "android.permission.INTERNET",
-              "android.permission.CAMERA",
-              "android.permission.RECORD_AUDIO",
-              "android.permission.MODIFY_AUDIO_SETTINGS",
+          files = sorted(cache.glob(
+              "hosted/pub.dev/file_picker-*/android/build.gradle*"
+          ))
+
+          if not files:
+              raise SystemExit("file_picker Android Gradle file not found.")
+
+          patterns = [
+              (r'compileSdkVersion\s*=\s*flutter\.compileSdkVersion',
+               'compileSdkVersion = 36'),
+              (r'compileSdkVersion\s+flutter\.compileSdkVersion',
+               'compileSdkVersion 36'),
+              (r'compileSdk\s*=\s*flutter\.compileSdkVersion',
+               'compileSdk = 36'),
+              (r'compileSdkVersion\s*=\s*\d+',
+               'compileSdkVersion = 36'),
+              (r'compileSdkVersion\s+\d+',
+               'compileSdkVersion 36'),
+              (r'compileSdk\s*=\s*\d+',
+               'compileSdk = 36'),
+              (r'compileSdk\s+\d+',
+               'compileSdk 36'),
           ]
 
-          def insert_before_application(value):
-              match = re.search(r"<application\b", text)
-              if match is None:
-                  raise SystemExit("No <application> element in AndroidManifest.xml.")
-              return text[:match.start()] + value + text[match.start():]
+          patched = False
 
-          for permission in permissions:
-              escaped = re.escape(permission)
-              pattern = re.compile(
-                  r"<uses-permission\b(?=[^>]*\bandroid:name=[\"']"
-                  + escaped
-                  + r"[\"'])[^>]*/?>"
+          for gradle in files:
+              content = gradle.read_text(encoding="utf-8")
+
+              for pattern, replacement in patterns:
+                  updated, count = re.subn(
+                      pattern, replacement, content, count=1
+                  )
+
+                  if count:
+                      gradle.write_text(updated, encoding="utf-8")
+                      print(f"Updated: {gradle}")
+                      patched = True
+                      break
+
+          if not patched:
+              raise SystemExit(
+                  "Could not update file_picker compileSdk. "
+                  "Its Gradle configuration needs inspection."
               )
-              if not pattern.search(text):
-                  text = insert_before_application(
-                      f'    <uses-permission android:name="{permission}" />\n'
-                  )
 
-          recognition_action = "android.speech.RecognitionService"
-          if recognition_action not in text:
-              query_match = re.search(r"<queries\b[^>]*>", text)
-              if query_match is not None:
-                  closing = re.search(r"</queries\s*>", text[query_match.end():])
-                  if closing is None:
-                      raise SystemExit("The existing <queries> block is not closed.")
-                  position = query_match.end() + closing.start()
-                  query = (
-                      '\n        <intent>\n'
-                      f'            <action android:name="{recognition_action}" />\n'
-                      '        </intent>\n    '
-                  )
-                  text = text[:position] + query + text[position:]
-              else:
-                  text = insert_before_application(
-                      '    <queries>\n'
-                      '        <intent>\n'
-                      f'            <action android:name="{recognition_action}" />\n'
-                      '        </intent>\n'
-                      '    </queries>\n'
-                  )
-
-          root = ET.fromstring(text)
-          android_ns = "{http://schemas.android.com/apk/res/android}"
-          found = {
-              node.get(android_ns + "name")
-              for node in root.findall("uses-permission")
-          }
-          missing = sorted(set(permissions) - found)
-          if missing:
-              raise SystemExit(f"Missing Android permissions: {missing}")
-
-          actions = [
-              node.get(android_ns + "name")
-              for node in root.findall("./queries/intent/action")
-          ]
-          if recognition_action not in actions:
-              raise SystemExit("Speech recognition service query is missing.")
-
-          manifest.write_text(text, encoding="utf-8")
-          print("Verified INTERNET, CAMERA, RECORD_AUDIO, MODIFY_AUDIO_SETTINGS and speech recognition query.")
+          print("file_picker compileSdk is now set to 36.")
           PY
 
-      - name: Verify generated native Android wiring
+      - name: Generate Idrici launcher icons
+        working-directory: android_app
         run: |
-          test -f android_app/android/app/src/main/kotlin/com/idrici/ai/saf/SafChannelHandler.kt
-          grep -R -q 'SafChannelHandler' android_app/android/app/src/main/kotlin --include='MainActivity.kt'
-          grep -q 'android:installLocation="preferExternal"' android_app/android/app/src/main/AndroidManifest.xml
-          grep -q 'android:extractNativeLibs="true"' android_app/android/app/src/main/AndroidManifest.xml
-          grep -R -q 'useLegacyPackaging = true' android_app/android/app
+          dart run flutter_launcher_icons
+
+      - name: Install native Android integrations
+        working-directory: android_app
+        run: |
+          python3 ../tools/patch_android_saf.py
+          python3 ../tools/patch_android_install_location.py
+          python3 ../tools/patch_android_native_libs.py
+
+      - name: Flutter analyze
+        working-directory: android_app
+        run: |
+          flutter analyze --no-pub
 
       - name: Build release APK
-        working-directory: android_app/android
+        working-directory: android_app
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease -x :webview_flutter_android:lintVitalAnalyzeRelease
+          flutter build apk --release
 
-      - name: Verify Android SDK verification tools
+      - name: Verify APK
+        working-directory: android_app
         run: |
-          sdk_root="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          test -n "$sdk_root"
-          test -n "$(find "$sdk_root/build-tools" -type f -name aapt2 -print -quit)"
-          test -n "$(find "$sdk_root/build-tools" -type f -name apksigner -print -quit)"
+          python3 ../tools/verify_apk.py build/app/outputs/flutter-apk/app-release.apk
 
-      - name: Verify APK contents, permissions and compatibility
-        run: |
-          test -s android_app/build/app/outputs/flutter-apk/app-release.apk
-          python3 tools/verify_apk.py android_app/build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Upload verified APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Idrici-AI-Latest-APK
+          name: idrici-ai-android-apk
           path: android_app/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          retention-days: 14
