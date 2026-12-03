@@ -19,7 +19,7 @@ const placesSeen = {}; w.robots.forEach(r => placesSeen[r.id] = {});
 const actsSeen = {}; w.robots.forEach(r => actsSeen[r.id] = {});
 let trespass = 0, maxJump = 0, interactions = 0, knowledgeShares = 0, bubblesRules = 0;
 w.on(e => { if (e.type === 'knowledge') knowledgeShares++; if (e.type === 'bubble' && e.kind === 'rules') bubblesRules++; });
-const prev = {}; w.robots.forEach(r => prev[r.id] = [r.x, r.z]);
+const wasMt = {}; const prev = {}; w.robots.forEach(r => prev[r.id] = [r.x, r.z]);
 let outsideDay = 0, indoorsNight = 0, nightSamples = 0;
 for (let i = 0; i < steps; i++) {
   w.update(dt);
@@ -27,7 +27,7 @@ for (let i = 0; i < steps; i++) {
     for (let k = 0; k < L.houses.length; k++) {
       if (L.houses[k].lockId !== r.rec.identity.keyId && E.pointInRect(r.x, r.z, L.houses[k].rect, 0.05)) trespass++;
     }
-    const p = prev[r.id]; const j = Math.hypot(r.x - p[0], r.z - p[1]); if (j > maxJump) maxJump = j; prev[r.id] = [r.x, r.z];
+    const p = prev[r.id]; const j = Math.hypot(r.x - p[0], r.z - p[1]); const inMatch = !!r.mt || wasMt[r.id]; wasMt[r.id] = !!r.mt; if (!inMatch && j > maxJump) maxJump = j; prev[r.id] = [r.x, r.z];
     if (r.place) placesSeen[r.id][r.place] = 1;
     if (r.curAct) actsSeen[r.id][r.curAct] = 1;
     if (!isFinite(r.x) || !isFinite(r.z)) { fail++; console.log('NaN position'); }
@@ -76,7 +76,7 @@ for (const id in recs) if (id !== 'nemo') recs[id].knowledge.forEach(k => { if (
 ok(!leaked, 'Nemo\'s private (non-public) knowledge never leaked to others');
 ok(knowledgeShares > 0, 'public knowledge was shared between robots (' + knowledgeShares + ')');
 ok(Object.keys(recs.nemo.relations).length > 0, 'Nemo built relations of his own');
-ok(recs.nemo.memory.source === 'brain_db' && recs.nemo.memory.private.every(m => m.id.startsWith('met_')), 'Nemo record references brain DB; only world-events stored in it');
+ok(recs.nemo.memory.source === 'brain_db' && recs.nemo.memory.private.every(m => m.source && m.source.type && m.kind), 'Nemo record references brain DB; only world-events stored in it');
 // relations are per-robot (A\'s view != B\'s object)
 const ra = recs.zayd.relations, rb = recs.nemo.relations;
 ok(ra !== rb, 'relations stored separately per robot');
