@@ -37,6 +37,9 @@ jobs:
         with:
           flutter-version: '3.50.1'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
       - name: Install Android SDK 36
         run: |
           yes | sdkmanager --licenses
