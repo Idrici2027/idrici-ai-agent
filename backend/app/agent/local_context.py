@@ -91,6 +91,19 @@ _HEADER = (
 )
 
 
+# عناصر source=world_life ليست من بيانات المستخدم ولا من العالم الحقيقي؛ هي ذكريات
+# وكيل (Nemo) عن حياته داخل عالمه الافتراضي. يوضَّح ذلك للنموذج كي لا يخلطها.
+WORLD_SOURCE = "world_life"
+_WORLD_NOTE = (
+    "WORLD LIFE: lines whose source is world_life are the agent Nemo's OWN "
+    "remembered experiences inside his virtual world (university, stadium, "
+    "market, neighbours, goals). They are NOT facts about the user and NOT about "
+    "the real world. When asked about Nemo's day, studies, matches, shopping or "
+    "dreams, answer in the first person from these lines only; if the answer is "
+    "not in them, say you do not remember. Never invent virtual-life events.\n\n"
+)
+
+
 def build_local_context_block(
     items: Iterable[Any] | None,
     consent: bool,
@@ -116,7 +129,9 @@ def build_local_context_block(
         seen.add(line)  # التسجيل فقط؛ ما يشبه الخادم يُسقط لاحقاً
 
     budget = max_chars()
-    used_chars = len(_HEADER)
+    has_world = any(_field(i, "source") == WORLD_SOURCE for i in listed[: MAX_ITEMS * 2])
+    header = _HEADER + (_WORLD_NOTE if has_world else "")
+    used_chars = len(header)
     lines: list[str] = []
 
     for item in listed[: MAX_ITEMS * 2]:  # فحص محدود حتى لو أُغرق الطلب
@@ -167,5 +182,5 @@ def build_local_context_block(
         result.used.append(f"phone:{kind}:{ident}")
 
     if lines:
-        result.text = _HEADER + "\n".join(lines)
+        result.text = header + "\n".join(lines)
     return result
