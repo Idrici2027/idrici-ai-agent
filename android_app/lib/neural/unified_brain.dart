@@ -30,12 +30,15 @@ class BrainRequest {
     this.userApprovedExecution = false, this.approvedTools = const {},
     this.toolInputs = const {}, this.expectedToolOutputs = const {},
     this.history = const [], this.allowLocalFallback = true,
-    this.forceLocalOnly = false});
+    this.forceLocalOnly = false, this.worldLifeWire = const []});
   final String prompt;
   /// Explicit per-request permission to read local Brain context.
   final bool useLocalContext;
   /// Extra opt-in; the existing BrainContextSharingPolicy remains authoritative.
   final bool shareContextWithRemote;
+  /// ذكريات الحياة الافتراضية لـ Nemo (source=world_life): ليست من بيانات المستخدم
+  /// الشخصية فلا تمر عبر بوابة الخصوصية، وتُرسل وحدها. بوابة العقل الشخصي كما هي.
+  final List<Map<String, Object?>> worldLifeWire;
   final bool useKnowledge;
   final MethodTask? methodTask;
   final List<PlannedStep>? planSteps;
@@ -154,6 +157,7 @@ class UnifiedBrain {
         evidence.addAll(LanguageRuntime.evidenceFromEntries(snapshot.textEntries));
       }
     }
+    if (request.worldLifeWire.isNotEmpty) approvedWire.addAll(request.worldLifeWire);
     if (request.useKnowledge) {
       final adapter = knowledge;
       if (adapter == null) throw StateError('Knowledge adapter is not configured.');
