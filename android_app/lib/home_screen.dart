@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'avatar_view.dart';
 import 'idrici_design.dart';
+import 'chat_attachments.dart';
+import 'model_picker.dart';
 import 'idrici_icons.dart';
 import 'brain/brain_deletion_requests.dart';
 import 'brain/brain_deletion_tombstones.dart';
@@ -172,6 +174,14 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   final TextEditingController _input = TextEditingController();
+
+  // اختيار المزود/النموذج (محفوظ على هذا الجهاز؛ null = الافتراضي) والمرفقات
+  // المختارة قبل الإرسال.
+  final ModelSelectionStore _modelStore = ModelSelectionStore();
+  ChatModelCatalog? _modelCatalog;
+  ModelSelection? _modelSelection;
+  final List<PendingAttachment> _attachments = [];
+  bool _uploadingAttachments = false;
   final ScrollController _scroll = ScrollController();
   final List<ChatMessage> _messages = [];
 
@@ -467,6 +477,7 @@ class _HomeScreenState extends State<HomeScreen>
     unawaited(_startup());
     unawaited(_flushPendingStateChanges());
     unawaited(_warmUpVoice());
+    unawaited(_loadModelChoices());
   }
 
   /// Prepares the recognizer and its locale list before the first mic press,
@@ -852,6 +863,200 @@ class _HomeScreenState extends State<HomeScreen>
     _avatar.setState(state);
   }
 
+  // ------------------------------------------------ model choice & files
+
+  Future<void> _loadModelChoices() async {
+    final saved = await _modelStore.read();
+    if (!mounted) return;
+    setState(() => _modelSelection = saved);
+    await _refreshModelCatalog(notify: false);
+  }
+
+  /// يجلب النماذج الفعلية من الخادم. عند الفشل يبقى الاختيار كما هو.
+  Future<ChatModelCatalog?> _refreshModelCatalog({bool notify = true}) async {
+    try {
+      final catalog = await _api.fetchChatModels();
+      if (!mounted) return null;
+      setState(() => _modelCatalog = catalog);
+
+      final sel = _modelSelection;
+      if (sel != null) {
+        final found = catalog.find(sel.provider, sel.model);
+        if (found == null || !found.available) {
+          // لا نرسل نموذجاً لم يعد صالحاً، ونُعلم المستخدم بدل التبديل الصامت.
+          setState(() => _modelSelection = null);
+          _showSnack(
+            'النموذج الذي اخترته سابقاً لم يعد متاحاً؛ '
+            'استُخدم النموذج الافتراضي.',
+          );
+        }
+      }
+      return catalog;
+    } catch (e) {
+      if (notify) {
+        _showSnack('تعذّر جلب قائمة النماذج: $e\nبقي اختيارك كما هو.');
+      }
+      return null;
+    }
+  }
+
+  /// النموذج المعروض كمختار: اختيار المستخدم، وإلا الافتراضي من الخادم (Groq).
+  ChatModelOption? get _selectedModelOption {
+    final catalog = _modelCatalog;
+    if (catalog == null) return null;
+    final sel = _modelSelection;
+    if (sel != null) return catalog.find(sel.provider, sel.model);
+    return catalog.defaultOption;
+  }
+
+  Future<void> _openModelMenu(BuildContext buttonContext) async {
+    var catalog = _modelCatalog;
+    if (catalog == null) {
+      catalog = await _refreshModelCatalog();
+      if (catalog == null || !buttonContext.mounted) return;
+    } else {
+      // يظهر المزود المضاف حديثاً في الفتحة التالية دون انتظار الشبكة الآن.
+      unawaited(_refreshModelCatalog(notify: false));
+    }
+
+    if (catalog.models.isEmpty) {
+      _showSnack('لا توجد نماذج مُعدّة في الخادم بعد.');
+      return;
+    }
+
+    final picked = await showModelMenu(
+      buttonContext,
+      catalog: catalog,
+      selected: _selectedModelOption,
+    );
+    if (picked == null || !mounted) return;
+
+    final selection = ModelSelection(picked.provider, picked.model);
+    setState(() => _modelSelection = selection);
+    if (!await _modelStore.write(selection)) {
+      _showSnack('تعذّر حفظ الاختيار على الجهاز؛ سيبقى طوال هذه الجلسة فقط.');
+    }
+  }
+
+  Widget _attachSheetTile(
+    BuildContext sheetContext,
+    IconData icon,
+    String label,
+    AttachmentSource source,
+  ) {
+    return ListTile(
+      leading: Icon(icon, color: IdriciColors.accentDeep),
+      title: Text(label),
+      onTap: () => Navigator.of(sheetContext).pop(source),
+    );
+  }
+
+  Future<void> _openAttachMenu() async {
+    final source = await showModalBottomSheet<AttachmentSource>(
+      context: context,
+      backgroundColor: IdriciColors.raised,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(IdriciRadius.xl),
+        ),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _attachSheetTile(sheetContext, Icons.image_outlined, 'صور',
+                AttachmentSource.image),
+            _attachSheetTile(sheetContext, Icons.videocam_outlined, 'فيديو',
+                AttachmentSource.video),
+            _attachSheetTile(sheetContext, Icons.picture_as_pdf_outlined,
+                'ملفات PDF', AttachmentSource.pdf),
+            _attachSheetTile(sheetContext, Icons.description_outlined,
+                'مستندات نصية وWord', AttachmentSource.document),
+            _attachSheetTile(sheetContext, Icons.folder_zip_outlined,
+                'ملفات ZIP', AttachmentSource.archive),
+            _attachSheetTile(sheetContext, Icons.insert_drive_file_outlined,
+                'ملفات أخرى', AttachmentSource.any),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+
+    try {
+      final result = await pickAttachments(source, _attachments);
+      if (!mounted) return;
+      if (result.accepted.isNotEmpty) {
+        setState(() => _attachments.addAll(result.accepted));
+      }
+      if (result.rejected.isNotEmpty) {
+        _showSnack(result.rejected.take(3).join('\n'));
+      }
+    } catch (e) {
+      _showSnack('تعذّر فتح منتقي الملفات: $e');
+    }
+  }
+
+  Widget? _buildAttachmentStrip() {
+    if (_attachments.isEmpty) return null;
+
+    return IdriciAttachmentStrip(
+      items: [
+        for (final a in _attachments)
+          IdriciAttachmentChipData(
+            name: a.name,
+            detail: a.detail,
+            icon: a.icon,
+            onRemove: _uploadingAttachments
+                ? null
+                : () => setState(() => _attachments.remove(a)),
+          ),
+      ],
+      uploadLabel: _uploadingAttachments
+          ? 'جارٍ رفع ${_attachments.length} مرفق...'
+          : null,
+    );
+  }
+
+  /// موافقة صريحة قبل خروج محتوى الملفات من الهاتف (في كل إرسال).
+  Future<bool> _confirmAttachmentUpload(List<PendingAttachment> files) async {
+    final option = _selectedModelOption;
+    final target = option == null
+        ? 'مزود الذكاء الاصطناعي المُعدّ في الخادم'
+        : '${option.group} (${option.model})';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('إرسال المرفقات'),
+        content: Text(
+          'سيُرسل محتوى ${files.length} ملف(ات) إلى خادم Idrici ثم إلى '
+          '$target لتحليلها. الخادم لا يحفظ الملفات بعد المعالجة، لكن '
+          'محتواها يغادر هاتفك. هل توافق؟',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('موافق وإرسال'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  void _showLongSnack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(text), duration: const Duration(seconds: 9)),
+      );
+  }
+
   void _showSnack(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -1029,8 +1234,17 @@ class _HomeScreenState extends State<HomeScreen>
   // ------------------------------------------------ chat
 
   Future<void> _sendTyped() async {
-    final text = _input.text.trim();
-    if (text.isEmpty || _state == AgentState.thinking) return;
+    final typed = _input.text.trim();
+    final files = List<PendingAttachment>.of(_attachments);
+    if ((typed.isEmpty && files.isEmpty) || _state == AgentState.thinking) {
+      return;
+    }
+
+    // لا يخرج ملف من الهاتف دون موافقة صريحة؛ الرفض يُبقي النص والمرفقات.
+    if (files.isNotEmpty && !await _confirmAttachmentUpload(files)) return;
+    if (!mounted) return;
+
+    final text = typed.isEmpty ? 'اقرأ المرفقات وحلّلها ولخّص محتواها.' : typed;
 
     _input.clear();
     _submitted = true;
@@ -1042,14 +1256,20 @@ class _HomeScreenState extends State<HomeScreen>
       await _voice.stopSpeaking();
     }
 
-    await _sendText(text);
+    await _sendText(text, attachments: files, restoreText: typed);
   }
 
   Future<void> _sendText(
     String text, {
     bool fromVoice = false,
+    List<PendingAttachment> attachments = const [],
+    String restoreText = '',
   }) async {
     if (_state == AgentState.thinking) return;
+
+    final hasFiles = attachments.isNotEmpty;
+    final modelChoice = _modelSelection;
+    final noteLines = <String>[];
 
     // العالم الافتراضي: Nemo يتوقف ليستمع. لا عقل منفصل؛ الرد من النظام نفسه.
     if (_worldMode) _world?.nemoCall();
@@ -1067,6 +1287,17 @@ class _HomeScreenState extends State<HomeScreen>
 
       if (!mounted) return;
 
+      // المرفقات تُقرأ هنا؛ فشل القراءة يُبقي النص والمرفقات كما هي.
+      List<Map<String, String>>? payloadFiles;
+      if (hasFiles) {
+        setState(() => _uploadingAttachments = true);
+        payloadFiles = [
+          for (final a in attachments)
+            {'name': a.name, 'data': await a.readBase64()},
+        ];
+        if (!mounted) return;
+      }
+
       // Create a persistent conversation when needed.
       String conversationId = _conversationId ?? '';
 
@@ -1081,7 +1312,9 @@ class _HomeScreenState extends State<HomeScreen>
         _messages.add(
           ChatMessage(
             'user',
-            text,
+            hasFiles
+                ? '$text\n📎 ${attachments.map((a) => a.name).join('، ')}'
+                : text,
             withImage: image != null,
           ),
         );
@@ -1118,8 +1351,10 @@ class _HomeScreenState extends State<HomeScreen>
           ],
         ),
         // عند تعذر الخادم (انقطاع/نوم/5xx/مهلة) يجيب النموذج المحلي ويُعرض الرد.
+        // الرد المحلي لا يقرأ الملفات: مع المرفقات يظهر الخطأ بدل ردّ مضلّل.
         localFallbackWhen: (e) =>
-            ChatApi.isServerUnreachable(e) || e is TimeoutException,
+            !hasFiles &&
+            (ChatApi.isServerUnreachable(e) || e is TimeoutException),
         remoteResponder: (envelope) async {
           try {
             final attempt = _api.send(
@@ -1131,8 +1366,12 @@ class _HomeScreenState extends State<HomeScreen>
               localContext: envelope.localContextWire.isEmpty
                   ? null
                   : envelope.localContextWire,
+              provider: modelChoice?.provider,
+              model: modelChoice?.model,
+              attachments: payloadFiles,
+              onNotes: noteLines.addAll,
             );
-            return await (serverProbablyDown
+            return await (serverProbablyDown && !hasFiles
                 ? attempt.timeout(const Duration(seconds: 20))
                 : attempt);
           } catch (e) {
@@ -1155,6 +1394,10 @@ class _HomeScreenState extends State<HomeScreen>
               localContext: envelope.localContextWire.isEmpty
                   ? null
                   : envelope.localContextWire,
+              provider: modelChoice?.provider,
+              model: modelChoice?.model,
+              attachments: payloadFiles,
+              onNotes: noteLines.addAll,
             );
           }
         },
@@ -1162,6 +1405,19 @@ class _HomeScreenState extends State<HomeScreen>
       final reply = brainResponse.text;
 
       if (!mounted) return;
+
+      if (hasFiles) {
+        // نجح الإرسال: تُزال المرفقات التي أُرسلت فقط.
+        setState(() {
+          _attachments.removeWhere(attachments.contains);
+          _uploadingAttachments = false;
+        });
+        if (noteLines.isNotEmpty) {
+          _showLongSnack(noteLines.take(4).join('\n'));
+        }
+      } else if (noteLines.isNotEmpty) {
+        _showLongSnack(noteLines.take(3).join('\n'));
+      }
 
       // a1: true عندما فشل الخادم فأجاب النموذج المحلي. المحادثة تُحفظ على الهاتف
       // كالمعتاد (recordTurn) وتصعد إلى الخادم لاحقاً بموافقة المستخدم عبر المزامنة.
@@ -1213,7 +1469,17 @@ class _HomeScreenState extends State<HomeScreen>
 
       // C5: الخادم غير متاح (انقطاع/نوم/5xx): تُحفظ رسالة المستخدم على الهاتف
       // وتستمر المحادثة محلياً بدل أن تتعطل؛ ويرفعها المزامنة عند عوده.
-      if (ChatApi.isServerUnreachable(e) && _conversationId != null) {
+      if (hasFiles) {
+        // فشل الرفع/المعالجة: لا يضيع النص ولا المرفقات، ويبقى النموذج المختار.
+        setState(() => _uploadingAttachments = false);
+        if (_input.text.trim().isEmpty && restoreText.isNotEmpty) {
+          _input.text = restoreText;
+        }
+      }
+
+      if (!hasFiles &&
+          ChatApi.isServerUnreachable(e) &&
+          _conversationId != null) {
         await _keepMessageLocally(_conversationId!, text);
         return;
       }
@@ -4552,6 +4818,10 @@ class _HomeScreenState extends State<HomeScreen>
       micIcon: _micIcon,
       onSend: _sendTyped,
       onMic: _onMicPressed,
+      onModelMenu: _openModelMenu,
+      onAttach: _openAttachMenu,
+      hasAttachments: _attachments.isNotEmpty,
+      attachmentStrip: _buildAttachmentStrip(),
     );
   }
 }

@@ -207,6 +207,96 @@ class LearningSettingsState {
   }
 }
 
+/// نموذج واحد قابل للاختيار كما يعيده `GET /chat/models` (مصدره سجل مزودي
+/// الخادم؛ لا قائمة مكتوبة في التطبيق).
+class ChatModelOption {
+  const ChatModelOption({
+    required this.provider,
+    required this.model,
+    required this.group,
+    required this.available,
+    required this.reason,
+    required this.isDefault,
+  });
+
+  /// معرّف المزود المسجّل في الخادم (مثل groq / fortytwo / gemini).
+  final String provider;
+  final String model;
+
+  /// اسم المزود للعرض.
+  final String group;
+
+  /// false = معطَّل أو مفتاحه غير مُعدّ في الخادم (لا يُختار).
+  final bool available;
+
+  /// disabled / not_configured / '' .
+  final String reason;
+  final bool isDefault;
+
+  String get id => '$provider::$model';
+
+  factory ChatModelOption.fromJson(Map<String, dynamic> json) {
+    return ChatModelOption(
+      provider: json['provider']?.toString() ?? '',
+      model: json['model']?.toString() ?? '',
+      group: json['group']?.toString() ?? json['provider']?.toString() ?? '',
+      available: json['available'] == true,
+      reason: json['reason']?.toString() ?? '',
+      isDefault: json['is_default'] == true,
+    );
+  }
+}
+
+/// قائمة النماذج من الخادم مع الافتراضي (Groq عند عدم وجود اختيار سابق).
+class ChatModelCatalog {
+  const ChatModelCatalog({
+    required this.models,
+    this.defaultProvider,
+    this.defaultModel,
+  });
+
+  final List<ChatModelOption> models;
+  final String? defaultProvider;
+  final String? defaultModel;
+
+  ChatModelOption? find(String provider, String model) {
+    for (final m in models) {
+      if (m.provider == provider && m.model == model) return m;
+    }
+    return null;
+  }
+
+  /// النموذج الافتراضي المتاح، وإلا أول متاح.
+  ChatModelOption? get defaultOption {
+    final p = defaultProvider;
+    final m = defaultModel;
+    if (p != null && m != null) {
+      final found = find(p, m);
+      if (found != null && found.available) return found;
+    }
+    for (final o in models) {
+      if (o.available) return o;
+    }
+    return null;
+  }
+
+  factory ChatModelCatalog.fromJson(Map<String, dynamic> json) {
+    final raw = json['models'];
+    final def = json['default'];
+    return ChatModelCatalog(
+      models: raw is List
+          ? raw
+              .whereType<Map<String, dynamic>>()
+              .map(ChatModelOption.fromJson)
+              .where((o) => o.provider.isNotEmpty && o.model.isNotEmpty)
+              .toList()
+          : const [],
+      defaultProvider: def is Map ? def['provider']?.toString() : null,
+      defaultModel: def is Map ? def['model']?.toString() : null,
+    );
+  }
+}
+
 class ChatApiException implements Exception {
   ChatApiException(this.message, {this.offline = false, this.statusCode});
 
@@ -265,6 +355,7 @@ class ChatApi {
     String method,
     Uri uri, {
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 90),
   }) async {
     late http.Response response;
 
@@ -273,7 +364,7 @@ class ChatApi {
         case 'GET':
           response = await http
               .get(uri, headers: _headers)
-              .timeout(const Duration(seconds: 90));
+              .timeout(timeout);
           break;
         case 'POST':
           response = await http
@@ -282,7 +373,7 @@ class ChatApi {
                 headers: _headers,
                 body: jsonEncode(body ?? {}),
               )
-              .timeout(const Duration(seconds: 90));
+              .timeout(timeout);
           break;
         case 'PUT':
           response = await http
@@ -291,7 +382,7 @@ class ChatApi {
                 headers: _headers,
                 body: jsonEncode(body ?? {}),
               )
-              .timeout(const Duration(seconds: 90));
+              .timeout(timeout);
           break;
         case 'PATCH':
           response = await http
@@ -300,12 +391,12 @@ class ChatApi {
                 headers: _headers,
                 body: jsonEncode(body ?? {}),
               )
-              .timeout(const Duration(seconds: 90));
+              .timeout(timeout);
           break;
         case 'DELETE':
           response = await http
               .delete(uri, headers: _headers)
-              .timeout(const Duration(seconds: 90));
+              .timeout(timeout);
           break;
         default:
           throw ChatApiException('طريقة الطلب غير مدعومة.');
@@ -639,6 +730,12 @@ class ChatApi {
     return LearningSettingsState.fromJson(data);
   }
 
+  /// المزودون والنماذج المتاحة للاختيار (من سجل مزودي الخادم).
+  Future<ChatModelCatalog> fetchChatModels() async {
+    final data = await _request('GET', _endpoint('/chat/models'));
+    return ChatModelCatalog.fromJson(data);
+  }
+
   /// Send a message and return the assistant reply.
   Future<String> send(
     String message,
@@ -647,6 +744,13 @@ class ChatApi {
     bool fromVoice = false,
     String? conversationId,
     List<Map<String, Object?>>? localContext,
+    // اختيار صريح من المستخدم؛ null = السلوك السابق (الافتراضي/التلقائي).
+    String? provider,
+    String? model,
+    // مرفقات [{name, data(base64)}] مع موافقة المستخدم الصريحة على إرسالها.
+    List<Map<String, String>>? attachments,
+    // ملاحظات الخادم عمّا لم يُقرأ من المرفقات (وتجاهل الصور).
+    void Function(List<String> notes)? onNotes,
   }) async {
     // C5: رسائل الخطأ والرسائل المعلّقة (لم تصل الخادم) لا تدخل السجل.
     final real =
@@ -671,6 +775,14 @@ class ChatApi {
         'conversation_id': conversationId,
       if (imageBase64 != null && imageBase64.isNotEmpty)
         'image': imageBase64,
+      if (provider != null && provider.isNotEmpty && model != null) ...{
+        'provider': provider,
+        'model': model,
+      },
+      if (attachments != null && attachments.isNotEmpty) ...{
+        'attachments': attachments,
+        'attachments_consent': true,
+      },
       // B126: عناصر العقل المحلي. لا يُمرَّر هنا إلا ما أجازته بوابة الخصوصية
       // (BrainContextSharingPolicy)؛ القائمة الفارغة أو null = لا يُرسل شيء،
       // ولا حقل موافقة. الخادم يتجاهلها أصلاً بلا موافقة صريحة في الطلب.
@@ -680,11 +792,23 @@ class ChatApi {
       },
     };
 
+    final hasFiles = attachments != null && attachments.isNotEmpty;
     final data = await _request(
       'POST',
       Uri.parse(_url),
       body: body,
+      timeout: Duration(seconds: hasFiles ? 240 : 90),
     );
+
+    if (onNotes != null) {
+      final notes = <String>[
+        if (data['attachment_notes'] is List)
+          for (final n in data['attachment_notes'] as List) n.toString(),
+        if (data['image_ignored'] == true)
+          'النموذج المختار لا يدعم الصور، فتم تجاهلها.',
+      ];
+      if (notes.isNotEmpty) onNotes(notes);
+    }
 
     final reply = data['reply']?.toString();
 

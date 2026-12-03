@@ -1101,6 +1101,10 @@ class IdriciComposer extends StatelessWidget {
     required this.micIcon,
     required this.onSend,
     required this.onMic,
+    this.onModelMenu,
+    this.onAttach,
+    this.hasAttachments = false,
+    this.attachmentStrip,
   });
 
   final TextEditingController controller;
@@ -1117,14 +1121,42 @@ class IdriciComposer extends StatelessWidget {
   final VoidCallback onSend;
   final VoidCallback onMic;
 
+  /// زر اختيار المزود/النموذج (يسار الحقل، العلوي). يستلم سياق الزر ليُثبَّت
+  /// عليه القائمة المنسدلة. null مع [onAttach] null = لا يظهر الزوج أصلاً.
+  final void Function(BuildContext buttonContext)? onModelMenu;
+
+  /// زر «+» لإرفاق الملفات (يسار الحقل، السفلي).
+  final VoidCallback? onAttach;
+
+  /// توجد مرفقات مختارة: يصحّ الإرسال ولو كان النص فارغاً.
+  final bool hasAttachments;
+
+  /// شريط المرفقات المختارة فوق الحقل (اختياري).
+  final Widget? attachmentStrip;
+
   @override
   Widget build(BuildContext context) {
+    final showSideButtons = onModelMenu != null || onAttach != null;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       color: IdriciColors.bg,
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (attachmentStrip != null) attachmentStrip!,
+          Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          if (showSideButtons) ...[
+            _ComposerSideButtons(
+              busy: busy,
+              onModelMenu: onModelMenu,
+              onAttach: onAttach,
+            ),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             child: Container(
               decoration: BoxDecoration(
@@ -1169,7 +1201,9 @@ class IdriciComposer extends StatelessWidget {
                   ValueListenableBuilder<TextEditingValue>(
                     valueListenable: controller,
                     builder: (context, value, _) {
-                      final ready = value.text.trim().isNotEmpty && !busy;
+                      final ready = (value.text.trim().isNotEmpty ||
+                              hasAttachments) &&
+                          !busy;
 
                       return Padding(
                         padding: const EdgeInsets.all(5),
@@ -1207,6 +1241,266 @@ class IdriciComposer extends StatelessWidget {
             listening: listening,
             onPressed: busy ? null : onMic,
           ),
+        ],
+      ),
+        ],
+      ),
+    );
+  }
+}
+
+/// زرّان صغيران فوق بعضهما يسار الحقل: اختيار النموذج (خط أفقي قصير ورأس سهم
+/// للأسفل) ثم «+» للمرفقات. لا يحملان نصاً ولا اسم المزود المختار.
+class _ComposerSideButtons extends StatelessWidget {
+  const _ComposerSideButtons({
+    required this.busy,
+    required this.onModelMenu,
+    required this.onAttach,
+  });
+
+  final bool busy;
+  final void Function(BuildContext buttonContext)? onModelMenu;
+  final VoidCallback? onAttach;
+
+  @override
+  Widget build(BuildContext context) {
+    final modelEnabled = !busy && onModelMenu != null;
+    final attachEnabled = !busy && onAttach != null;
+    final modelColor =
+        modelEnabled ? IdriciColors.accentDeep : IdriciColors.textFaint;
+    final attachColor =
+        attachEnabled ? IdriciColors.accentDeep : IdriciColors.textFaint;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Builder(
+          builder: (buttonContext) => _MiniRoundButton(
+            tooltip: 'اختيار النموذج',
+            onTap: modelEnabled ? () => onModelMenu!(buttonContext) : null,
+            child: CustomPaint(
+              size: const Size(18, 18),
+              painter: _ModelGlyphPainter(modelColor),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        _MiniRoundButton(
+          tooltip: 'إضافة ملفات',
+          onTap: attachEnabled ? onAttach : null,
+          child: IdriciIcon(IdriciIcons.plus, size: 18, color: attachColor),
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniRoundButton extends StatelessWidget {
+  const _MiniRoundButton({
+    required this.tooltip,
+    required this.onTap,
+    required this.child,
+  });
+
+  final String tooltip;
+  final VoidCallback? onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: IdriciShadow.soft,
+        ),
+        child: Material(
+          color: IdriciColors.surface,
+          shape: const CircleBorder(
+            side: BorderSide(color: IdriciColors.line),
+          ),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: Center(child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// خط أفقي قصير في الوسط ورأس سهم متجه للأسفل (وليس سهماً كاملاً).
+class _ModelGlyphPainter extends CustomPainter {
+  const _ModelGlyphPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final w = size.width;
+    final h = size.height;
+
+    canvas.drawLine(
+      Offset(w * 0.28, h * 0.26),
+      Offset(w * 0.72, h * 0.26),
+      paint,
+    );
+
+    final head = Path()
+      ..moveTo(w * 0.24, h * 0.52)
+      ..lineTo(w * 0.5, h * 0.78)
+      ..lineTo(w * 0.76, h * 0.52);
+    canvas.drawPath(head, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ModelGlyphPainter old) => old.color != color;
+}
+
+/// معلومات مرفق واحد لعرضه قبل الإرسال.
+class IdriciAttachmentChipData {
+  const IdriciAttachmentChipData({
+    required this.name,
+    required this.detail,
+    required this.icon,
+    required this.onRemove,
+  });
+
+  final String name;
+
+  /// النوع والحجم، مثل «PDF · 1.2MB».
+  final String detail;
+  final IconData icon;
+
+  /// null أثناء الرفع (لا إزالة أثناء الإرسال).
+  final VoidCallback? onRemove;
+}
+
+/// شريط المرفقات المختارة فوق شريط الكتابة: اسم ونوع وحجم وزر إزالة، مع حالة
+/// الرفع [uploadLabel] حين يكون الإرسال جارياً.
+class IdriciAttachmentStrip extends StatelessWidget {
+  const IdriciAttachmentStrip({
+    super.key,
+    required this.items,
+    this.uploadLabel,
+  });
+
+  final List<IdriciAttachmentChipData> items;
+
+  /// نص حالة الرفع؛ يظهر معه مؤشر تقدّم غير محدد.
+  final String? uploadLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 52,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, i) {
+                final item = items[i];
+
+                return Container(
+                  constraints: const BoxConstraints(maxWidth: 220),
+                  padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 4, 6),
+                  decoration: BoxDecoration(
+                    color: IdriciColors.accentSoft,
+                    borderRadius: BorderRadius.circular(IdriciRadius.md),
+                    border: Border.all(color: IdriciColors.accentLine),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(item.icon, size: 20, color: IdriciColors.accentDeep),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: IdriciColors.text,
+                                fontSize: IdriciType.label,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              item.detail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: IdriciColors.textDim,
+                                fontSize: IdriciType.micro,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'إزالة المرفق',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        onPressed: item.onRemove,
+                        icon: IdriciIcon(
+                          IdriciIcons.close,
+                          size: 16,
+                          color: item.onRemove == null
+                              ? IdriciColors.textFaint
+                              : IdriciColors.textDim,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          if (uploadLabel != null) ...[
+            const SizedBox(height: 6),
+            const ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(4)),
+              child: LinearProgressIndicator(
+                minHeight: 3,
+                color: IdriciColors.accent,
+                backgroundColor: IdriciColors.sunken,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              uploadLabel!,
+              style: const TextStyle(
+                color: IdriciColors.textDim,
+                fontSize: IdriciType.micro,
+              ),
+            ),
+          ],
         ],
       ),
     );
