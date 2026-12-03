@@ -462,6 +462,14 @@ class ChatApi {
     );
   }
 
+  /// الجامعة الافتراضية: يطلب من خادم Idrici دروساً من الإنترنت لمواد محددة.
+  /// كل درس يعود بمصدره (url) وتاريخ جلبه ودرجة ثقته (imported).
+  Future<Map<String, dynamic>> fetchUniversityLessons(
+      List<Map<String, dynamic>> subjects) {
+    return _request('POST', _endpoint('/university/lessons'),
+        body: {'subjects': subjects});
+  }
+
   /// Everything the agent remembers (saved + learned facts).
   Future<List<SavedMemory>> listMemories() async {
     final data = await _request('GET', _endpoint('/memories'));

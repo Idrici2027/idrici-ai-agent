@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -41,7 +42,10 @@ import 'nasiyah/nasiyah_menu.dart';
 import 'storage_settings_sheet.dart';
 import 'sync_consent.dart';
 import 'sync_scheduler.dart';
+import 'world/world_brain_sink.dart';
 import 'world/world_controller.dart';
+import 'world/world_life_context.dart';
+import 'world/world_store.dart';
 import 'brain/brain_search.dart';
 import 'brain/experience_learning.dart';
 import 'brain/experience_repository.dart';
@@ -118,16 +122,53 @@ class _HomeScreenState extends State<HomeScreen>
   // المجسم ولا المحادثة ولا الصوت؛ فشله يبقى داخله (انظر WorldController).
   WorldController? _world;
   bool _worldMode = false;
+  // نافذة العالم مكبّرة (تملأ الشاشة فوق شريط الكتابة)؛ التبديل لا يعيد تحميل العالم.
+  bool _worldExpanded = false;
+  final WorldStore _worldStore = WorldStore();
+  // ما يعيشه Nemo في العالم يُنسخ إلى عقله المحلي (جدول الذكريات الموجود).
+  late final WorldBrainSink _worldSink = WorldBrainSink(storage: _brainStorage);
+  late final WorldLifeContext _worldLife = WorldLifeContext(store: _worldStore);
+
+  WorldController _ensureWorld() => _world ??= WorldController(
+        store: _worldStore,
+        onMind: _worldSink.handle,
+        onExpandChanged: (v) {
+          if (mounted) setState(() => _worldExpanded = v);
+        },
+        lessonFetcher: _fetchUniversityLessons,
+      );
+
+  /// جلب دروس الجامعة من خادم Idrici (إنترنت). null عند الفشل.
+  Future<String?> _fetchUniversityLessons(List<Map<String, dynamic>> needs) async {
+    try {
+      final data = await _api.fetchUniversityLessons(needs);
+      return jsonEncode(data);
+    } catch (_) {
+      return null;
+    }
+  }
 
   void _enterWorld() {
-    final w = _world ??= WorldController();
+    final w = _ensureWorld();
     w.activate();
     setState(() => _worldMode = true);
   }
 
   void _exitWorld() {
+    _world?.resetExpanded();
     _world?.deactivate();
-    if (mounted) setState(() => _worldMode = false);
+    if (mounted) {
+      setState(() {
+        _worldMode = false;
+        _worldExpanded = false;
+      });
+    }
+  }
+
+  /// زر «الوكلاء» بجانب زر المخ: يدخل العالم إن لم نكن فيه ويفتح لوحة الوكلاء.
+  void _openAgents() {
+    if (!_worldMode) _enterWorld();
+    _world?.openAgents();
   }
 
   final TextEditingController _input = TextEditingController();
@@ -1069,6 +1110,7 @@ class _HomeScreenState extends State<HomeScreen>
           useLocalContext: true,
           shareContextWithRemote: false,
           preparedContext: brain,
+          worldLifeWire: await _worldLife.wireFor(text),
           history: [
             for (final m in previous)
               if (!m.isError && !m.isPending && m.text.trim().isNotEmpty)
@@ -4326,6 +4368,11 @@ class _HomeScreenState extends State<HomeScreen>
           onPressed: _cycleLanguage,
         ),
         IdriciToolButton(
+          tooltip: 'الوكلاء',
+          onPressed: _openAgents,
+          icon: IdriciIcons.agents,
+        ),
+        IdriciToolButton(
           tooltip: 'مخ الوكيل',
           onPressed: _openBrainPanel,
           icon: IdriciIcons.brain,
@@ -4413,7 +4460,9 @@ class _HomeScreenState extends State<HomeScreen>
             return Column(
               children: [
                 AvatarStage(
-                  height: _stageHeightFor(box.maxHeight, keyboardOpen),
+                  height: (_worldMode && _worldExpanded)
+                      ? (box.maxHeight - 76 < 240 ? 240.0 : box.maxHeight - 76)
+                      : _stageHeightFor(box.maxHeight, keyboardOpen),
                   dock: _worldMode ? null : _buildDock(),
                   status: IdriciStatusLine(state: _state, text: _statusText),
                   // المجسم الواقعي يبقى حياً في الشجرة (Offstage) ولا يُستبدل؛
@@ -4436,7 +4485,8 @@ class _HomeScreenState extends State<HomeScreen>
                     ],
                   ),
                 ),
-                Expanded(child: _buildTranscript()),
+                if (!(_worldMode && _worldExpanded))
+                  Expanded(child: _buildTranscript()),
                 _buildInputBar(),
               ],
             );
