@@ -26,6 +26,29 @@ class WorldStore {
     return dir;
   }
 
+  Future<File> _societyFile() async {
+    final dir = await _robotsDir();
+    return File('${dir.parent.path}/society.json');
+  }
+
+  DateTime _lastSocietyBackup = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// سجلات المجتمع المشتركة (مباريات، سجلات الجامعة والسوق، المخزون، الدروس
+  /// المستوردة). ملف واحد دائم؛ لا يُحذف عند بدء مباراة أو إعادة تشغيل التطبيق.
+  /// التالف يُنقل إلى `.bad` وتُستعاد نسخة `.bak` إن وُجدت.
+  Future<Map<String, dynamic>?> _loadSociety() async {
+    final file = await _societyFile();
+    for (final f in [file, File('${file.path}.bak')]) {
+      if (!await f.exists()) continue;
+      try {
+        final decoded = jsonDecode(await f.readAsString());
+        if (decoded is Map<String, dynamic>) return decoded;
+      } catch (_) {}
+      if (f.path == file.path) await _quarantine(f);
+    }
+    return null;
+  }
+
   Future<File> _metaFile() async {
     final dir = await _robotsDir();
     return File('${dir.parent.path}/meta.json');
@@ -68,7 +91,25 @@ class WorldStore {
       }
     } catch (_) {}
 
-    return jsonEncode({'records': records, 'clockMinutes': clock});
+    return jsonEncode({
+      'records': records,
+      'clockMinutes': clock,
+      'society': await _loadSociety(),
+    });
+  }
+
+  /// يقرأ سجل وكيل واحد كما حُفظ (للقراءة فقط). null إن لم يوجد أو كان تالفاً.
+  Future<Map<String, dynamic>?> readRecord(String id) async {
+    if (!RegExp(r'^[a-z0-9_]{1,24}$').hasMatch(id)) return null;
+    try {
+      final dir = await _robotsDir();
+      final file = File('${dir.path}/$id.json');
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      return decoded is Map<String, dynamic> && decoded['id'] == id ? decoded : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _quarantine(File file) async {
@@ -93,6 +134,19 @@ class WorldStore {
         if (rec is! Map || rec['id'] != id) continue;
         await _atomicWrite(File('${dir.path}/$id.json'), jsonEncode(rec));
       }
+    }
+    final society = decoded['society'];
+    if (society is Map && society['v'] == 1) {
+      final sf = await _societyFile();
+      // نسخة احتياطية كل 5 دقائق على الأكثر (سجلات المجتمع دائمة ولا تُفقد).
+      final now = DateTime.now();
+      if (await sf.exists() && now.difference(_lastSocietyBackup).inMinutes >= 5) {
+        try {
+          await sf.copy('${sf.path}.bak');
+          _lastSocietyBackup = now;
+        } catch (_) {}
+      }
+      await _atomicWrite(sf, jsonEncode(society));
     }
     final clock = decoded['clockMinutes'];
     if (clock is num && clock.isFinite && clock >= 0) {

@@ -7,6 +7,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'world_store.dart';
 
+typedef WorldMindSink = Future<void> Function(String json);
+typedef WorldLessonFetcher = Future<String?> Function(List<Map<String, dynamic>> needs);
+
 enum WorldStatus { idle, loading, ready, error }
 
 /// يملك WebView العالم الافتراضي. يُنشأ كسولاً عند أول دخول للعالم فقط،
@@ -15,9 +18,29 @@ enum WorldStatus { idle, loading, ready, error }
 /// كل فشل هنا يبقى محصوراً: يتحول إلى `status = error` مع رسالة، ويظل زر
 /// «العودة إلى الواقع» يعمل. لا شيء يرمي إلى بقية التطبيق.
 class WorldController {
-  WorldController({WorldStore? store}) : _store = store ?? WorldStore();
+  WorldController({
+    WorldStore? store,
+    this.onMind,
+    this.onExpandChanged,
+    this.lessonFetcher,
+  }) : _store = store ?? WorldStore();
 
   final WorldStore _store;
+  WorldStore get store => _store;
+
+  /// ينسخ ما يعيشه Nemo في العالم إلى عقله المحلي (انظر WorldBrainSink).
+  final WorldMindSink? onMind;
+
+  /// الصفحة طلبت تكبير/تصغير نافذة العالم (يملك Flutter التخطيط).
+  final void Function(bool expanded)? onExpandChanged;
+
+  /// يجلب دروس الجامعة من خادم Idrici (يرجع JSON أو null عند الفشل).
+  final WorldLessonFetcher? lessonFetcher;
+
+  bool expanded = false;
+  bool _agentsOpen = false;
+  bool _expandedBeforeAgents = false;
+  bool _pendingOpenAgents = false;
   WebViewController? _web;
   Timer? _loadTimeout;
   bool _disposed = false;
@@ -82,15 +105,92 @@ class WorldController {
     if (msg == 'ready') {
       _loadTimeout?.cancel();
       status.value = WorldStatus.ready;
+      if (_pendingOpenAgents) {
+        _pendingOpenAgents = false;
+        _run('window.world && window.world.openAgents && window.world.openAgents()');
+      }
     } else if (msg.startsWith('save:')) {
       try {
         await _store.savePayload(msg.substring(5));
       } catch (_) {
         // الحفظ best-effort: لا يعطّل العالم ولا المحادثة.
       }
+    } else if (msg.startsWith('mind:')) {
+      try {
+        await onMind?.call(msg.substring(5));
+      } catch (_) {
+        // نسخ الذكريات best-effort: لا يعطّل العالم ولا العقل.
+      }
+    } else if (msg == 'ui:expand') {
+      _setExpanded(true, fromPage: true);
+    } else if (msg == 'ui:collapse') {
+      _setExpanded(false, fromPage: true);
+    } else if (msg == 'ui:agents_open') {
+      _agentsOpen = true;
+      _expandedBeforeAgents = expanded;
+      _setExpanded(true);
+    } else if (msg == 'ui:agents_closed') {
+      _agentsOpen = false;
+      _setExpanded(_expandedBeforeAgents);
+    } else if (msg == 'uni:sync') {
+      unawaited(_syncUniversity());
     } else if (msg.startsWith('error:')) {
       _fail(msg.substring(6));
     }
+  }
+
+  void _setExpanded(bool v, {bool fromPage = false}) {
+    expanded = v;
+    if (!fromPage) {
+      _run('window.world && window.world.setExpanded && window.world.setExpanded(${v ? 'true' : 'false'})');
+    }
+    onExpandChanged?.call(v);
+  }
+
+  /// يفتح لوحة الوكلاء (يكبّر النافذة تلقائياً). إن لم يجهز العالم يُفتح عند جاهزيته.
+  void openAgents() {
+    if (_web == null) return;
+    if (status.value == WorldStatus.ready) {
+      _run('window.world && window.world.openAgents && window.world.openAgents()');
+    } else {
+      _pendingOpenAgents = true;
+    }
+  }
+
+  /// يعيد النافذة إلى التخطيط الأصلي (يُستدعى عند العودة إلى الواقع).
+  void resetExpanded() {
+    if (_agentsOpen) _run('window.world && window.world.closeAgents && window.world.closeAgents()');
+    _agentsOpen = false;
+    if (expanded) _setExpanded(false);
+  }
+
+  Future<void> _syncUniversity() async {
+    final fetch = lessonFetcher;
+    final w = _web;
+    if (fetch == null || w == null || _disposed) return;
+    String note;
+    try {
+      final raw = await w.runJavaScriptReturningResult(
+          'window.world && window.world.universityNeeds ? window.world.universityNeeds() : "[]"');
+      var s = raw.toString();
+      if (s.startsWith('"')) s = jsonDecode(s) as String;
+      final needs = (jsonDecode(s) as List).cast<Map<String, dynamic>>();
+      if (needs.isEmpty) {
+        note = 'لا توجد مواد تنتظر دروساً الآن.';
+      } else {
+        final payload = await fetch(needs);
+        if (payload == null) {
+          note = 'تعذّر الاتصال بخادم Idrici. لم يُستورد شيء، وتبقى الدروس الحالية كما هي.';
+        } else {
+          final n = await w.runJavaScriptReturningResult(
+              'window.world.importLessons(${jsonEncode(payload)})');
+          note = 'اكتمل الجلب: دروس جديدة مستوردة = $n (علامة «مستورد — غير موثّق»).';
+        }
+      }
+    } catch (e) {
+      note = 'فشل جلب الدروس: $e';
+    }
+    _run('window.world && window.world.notify && window.world.notify(${jsonEncode(note)})');
   }
 
   void _fail(String why) {
