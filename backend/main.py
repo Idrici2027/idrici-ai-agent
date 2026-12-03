@@ -57,6 +57,16 @@ from app.providers.base import (  # noqa: E402
     ProviderNotFound,
 )
 from app.providers.call_outcome import tracked_generate  # noqa: E402
+from app.attachments import (  # noqa: E402
+    MAX_FILE_BYTES,
+    AttachmentError,
+    process_attachments,
+)
+from app.providers.model_catalog import (  # noqa: E402
+    ModelSelectionError,
+    build_catalog,
+    resolve_target,
+)
 from app.providers.connectivity import ConnectivityMonitor  # noqa: E402
 from app.providers.health import (  # noqa: E402
     ProviderHealthMonitor,
@@ -262,8 +272,25 @@ class LocalContextItem(BaseModel):
     text: str = Field(max_length=LOCAL_CONTEXT_ITEM_CHARS)
 
 
+class AttachmentIn(BaseModel):
+    """مرفق واحد: الاسم والمحتوى base64. لا يُحفظ على الخادم."""
+
+    name: str = Field(max_length=200)
+    data: str = Field(max_length=(MAX_FILE_BYTES * 4) // 3 + 16)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
+
+    # اختيار المزود والنموذج من التطبيق؛ يُتحقَّق منه في الخادم (model_catalog).
+    # الغياب = السلوك السابق (الاختيار التلقائي/الافتراضي).
+    provider: str | None = Field(default=None, max_length=40)
+    model: str | None = Field(default=None, max_length=120)
+
+    # مرفقات المستخدم؛ لا تُقبل إلا مع موافقة صريحة على إرسالها للمزود.
+    attachments: list[AttachmentIn] = Field(default_factory=list,
+                                            max_length=5)
+    attachments_consent: bool = False
 
     # Optional conversation identifier.
     conversation_id: str | None = Field(default=None, max_length=64)
@@ -1880,6 +1907,28 @@ async def chat(
 
     image = clean_image(request.image)
 
+    # اختيار المزود/النموذج: يُتحقَّق من وجوده وإعداده، ولا بديل صامت له.
+    try:
+        chosen = await asyncio.to_thread(
+            resolve_target, get_provider_registry(),
+            request.provider, request.model)
+    except ModelSelectionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    # المرفقات: موافقة صريحة أولاً، ثم معالجة محدودة (لا تنفيذ ولا حفظ دائم).
+    att = None
+    if request.attachments:
+        if not request.attachments_consent:
+            raise HTTPException(
+                status_code=400,
+                detail="Attachments require explicit consent")
+        try:
+            att = await asyncio.to_thread(
+                process_attachments,
+                [a.model_dump() for a in request.attachments])
+        except AttachmentError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
     # If a saved conversation was supplied, use its actual stored history.
     # Otherwise preserve compatibility with the old history parameter.
     if request.conversation_id:
@@ -1911,22 +1960,30 @@ async def chat(
             for item in request.history[-MAX_HISTORY_MESSAGES:]
         ]
 
-    if image:
+    message_text = request.message
+    if att is not None and att.text:
+        message_text = f"{request.message}\n\n{att.text}"
+    all_images = ([image] if image else []) + (att.images if att else [])
+
+    if all_images:
         user_content: Any = [
             {
                 "type": "text",
-                "text": request.message,
+                "text": message_text,
             },
-            {
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:image/jpeg;base64,{image}",
-                },
-            },
+            *[
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:image/jpeg;base64,{img}",
+                    },
+                }
+                for img in all_images
+            ],
         ]
 
     else:
-        user_content = request.message
+        user_content = message_text
 
     # Relevant things the agent already stored: saved memories, earlier
     # conversations (not only this one), experiences and skills. Each item
@@ -2024,8 +2081,8 @@ async def chat(
     provider = None
     try:
         # B107: الصورة تفضّل مزوداً يدعم الرؤية دون أن ترفض غيره (سلوك B105).
-        provider = get_provider(TaskRequirements(
-            vision=NEED_PREFERRED if image else NEED_NONE))
+        provider = chosen or get_provider(TaskRequirements(
+            vision=NEED_PREFERRED if all_images else NEED_NONE))
 
         # B108: نفس السلوك، مع تصنيف فشل الطلب (اتصال/مهلة/حد/API) وتسجيله.
         result = await tracked_generate(provider, messages)
@@ -2033,12 +2090,15 @@ async def chat(
         reply = result["text"]
 
         # Save the successful text exchange.
-        # The image itself is deliberately not stored.
+        # The image itself is deliberately not stored. المرفقات: أسماؤها فقط.
+        stored_message = request.message
+        if att is not None and att.names:
+            stored_message += "\n[مرفقات: " + "، ".join(att.names) + "]"
         save_conversation_turn(
             store,
             owner_id,
             request.conversation_id,
-            request.message,
+            stored_message,
             reply,
         )
 
@@ -2046,7 +2106,8 @@ async def chat(
         # يُتعلَّم من دور استُعمل فيه سياق الهاتف، لأن الرد قد يردّد ذكرى من
         # الهاتف فتتسرب إلى ذاكرة الخادم (يبقى الهاتف يتعلم من دوره بنفسه).
         used_local = bool(local_ctx is not None and local_ctx.used)
-        if not used_local:
+        # لا يُتعلَّم من دور فيه ملفات المستخدم (قد يحوي الرد محتواها).
+        if not used_local and att is None:
             background.add_task(
                 learn_from_turn,
                 provider,
@@ -2065,6 +2126,12 @@ async def chat(
             # /recall/feedback to say whether each item helped.
             "recall_refs": recall_refs,
         }
+        if chosen is not None:
+            payload["model"] = chosen.effective_model()
+        if att is not None and att.notes:
+            payload["attachment_notes"] = att.notes
+        if result.get("image_ignored"):
+            payload["image_ignored"] = True
         if local_ctx is not None:
             # مراجع عناصر الهاتف التي دخلت النموذج فعلاً وعدد ما أُسقط وسببه
             # (أعداد فقط بلا نصوص).
@@ -2082,10 +2149,35 @@ async def chat(
         )
         _note_provider_failure(provider, exc)
 
+        if chosen is not None:
+            # اختيار صريح: خطأ واضح باسم المزود، ولا انتقال صامت لغيره.
+            raise HTTPException(
+                status_code=502,
+                detail=(f"AI request failed with the selected provider "
+                        f"({chosen.label}). Your selection was kept."),
+            ) from None
+
         raise HTTPException(
             status_code=500,
             detail="AI request failed. Check server logs.",
         ) from None
+
+
+@app.get(
+    "/chat/models",
+    dependencies=[Depends(require_api_key)],
+)
+async def chat_models():
+    """النماذج القابلة للاختيار من التطبيق، مستخرجة من سجل المزودين نفسه."""
+    registry = get_provider_registry()
+    models = await asyncio.to_thread(build_catalog, registry)
+    default = next((m for m in models if m["is_default"] and m["available"]),
+                   None)
+    return {
+        "default": ({"provider": default["provider"],
+                     "model": default["model"]} if default else None),
+        "models": models,
+    }
 
 
 # ---------------------------------------------------------
