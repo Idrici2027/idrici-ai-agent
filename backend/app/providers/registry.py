@@ -34,6 +34,7 @@ from app.providers.base import (
     ProviderNotFound,
     options_json,
 )
+from app.providers.fortytwo_adapter import FortyTwoAdapter
 from app.providers.gemini_adapter import GeminiAdapter
 from app.providers.groq_adapter import GroqAdapter
 from app.providers.mock_adapter import MockAdapter
@@ -76,8 +77,8 @@ def adapter_kinds() -> list[dict[str, Any]]:
     ]
 
 
-for _cls in (GroqAdapter, GeminiAdapter, OpenAICompatibleAdapter,
-             MockAdapter):
+for _cls in (GroqAdapter, GeminiAdapter, FortyTwoAdapter,
+             OpenAICompatibleAdapter, MockAdapter):
     register_adapter_kind(_cls)
 
 

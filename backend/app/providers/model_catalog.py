@@ -1,0 +1,141 @@
+"""فهرس النماذج القابلة للاختيار من التطبيق وتوجيه الطلب إلى النموذج المختار.
+
+لا يبني نظاماً موازياً: يقرأ المزودين من `ProviderRegistry` نفسه. كل صف مزود
+مسجّل = نموذجه المضبوط (`model`)، ومزود FortyTwo يضيف كل نماذجه الفعلية من
+`GET /models` (مخزّنة مؤقتاً). مزود جديد يظهر هنا تلقائياً متى سُجّل نوعه في
+`registry.register_adapter_kind` وسُجّل له صف (`POST /providers`) ومفتاحه معبّأ.
+الاختيار يُتحقَّق منه دائماً هنا؛ لا يُقبل مزود ولا نموذج غير مسجّلين.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+from typing import Any, Callable
+from urllib.request import Request, urlopen
+
+from app.providers.base import ProviderAdapter
+from app.providers.registry import ProviderRegistry
+
+# ترتيب العرض: Groq ثم FortyTwo ثم Gemini ثم أي مزود آخر.
+_KIND_ORDER = {"groq": 0, "fortytwo": 1, "gemini": 2}
+_DISCOVERY_KINDS = {"fortytwo"}
+_CACHE_TTL = 300.0
+_MAX_DISCOVERED = 50
+_cache: dict[str, tuple[float, list[str]]] = {}
+
+
+class ModelSelectionError(ValueError):
+    """اختيار مزود/نموذج غير صالح (يُحوَّل إلى 400 برسالة واضحة)."""
+
+
+def clear_cache() -> None:
+    _cache.clear()
+
+
+def _fetch_model_ids(adapter: ProviderAdapter) -> list[str]:
+    """`GET {base}/models` بمفتاح المزود؛ يرفع عند أي فشل."""
+    probe = adapter.health_probe()
+    if probe is None:
+        return []
+    request = Request(probe.url, headers=dict(probe.headers), method="GET")
+    with urlopen(request, timeout=5) as response:  # noqa: S310
+        data = json.loads(response.read(2_000_000).decode("utf-8"))
+    ids: list[str] = []
+    for item in (data.get("data") if isinstance(data, dict) else None) or []:
+        mid = item.get("id") if isinstance(item, dict) else None
+        if isinstance(mid, str) and 0 < len(mid) <= 120 and mid not in ids:
+            ids.append(mid)
+    return ids[:_MAX_DISCOVERED]
+
+
+def _models_for(cfg, adapter: ProviderAdapter, fetcher) -> list[str]:
+    configured = adapter.effective_model()
+    models = [configured] if configured else []
+    if cfg.kind in _DISCOVERY_KINDS:
+        now = time.monotonic()
+        hit = _cache.get(cfg.name)
+        if hit and now - hit[0] < _CACHE_TTL:
+            found = hit[1]
+        else:
+            try:
+                found = (fetcher or _fetch_model_ids)(adapter)
+            except Exception:  # noqa: BLE001 — الفشل لا يُسقط القائمة
+                found = []
+            if found:
+                _cache[cfg.name] = (now, found)
+        for mid in found:
+            if mid not in models:
+                models.append(mid)
+    return models
+
+
+def build_catalog(registry: ProviderRegistry, *,
+                  fetcher: Callable[[ProviderAdapter], list[str]] | None = None
+                  ) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for cfg, adapter in registry.adapters():
+        if adapter is None:
+            continue
+        configured = adapter.is_configured()
+        if not cfg.enabled:
+            reason = "disabled"
+        elif not configured:
+            reason = "not_configured"
+        else:
+            reason = ""
+        available = not reason
+        # النماذج لا تُجلب من الشبكة إلا لمزود جاهز.
+        models = (_models_for(cfg, adapter, fetcher) if available
+                  else ([adapter.effective_model()]
+                        if adapter.effective_model() else []))
+        for model in models:
+            out.append({
+                "provider": cfg.name,
+                "model": model,
+                "label": model,
+                "group": adapter.label,
+                "kind": cfg.kind,
+                "available": available,
+                "reason": reason,
+                "is_default": bool(
+                    cfg.is_default and model == adapter.effective_model()),
+                # نموذج المزود المضبوط يسبق ما اكتُشف من نماذجه الأخرى.
+                "is_primary": model == adapter.effective_model(),
+            })
+    out.sort(key=lambda e: (_KIND_ORDER.get(e["kind"], 3), e["provider"],
+                            not e["is_primary"], e["model"]))
+    return out
+
+
+def resolve_target(registry: ProviderRegistry, provider: str | None,
+                   model: str | None, *,
+                   fetcher: Callable[[ProviderAdapter], list[str]] | None = None
+                   ) -> ProviderAdapter | None:
+    """المحوّل المطابق للاختيار، أو None إن لم يُرسَل اختيار (السلوك السابق)."""
+    provider = (provider or "").strip().lower()
+    model = (model or "").strip()
+    if not provider and not model:
+        return None
+    if not provider:
+        raise ModelSelectionError("حدّد معرّف المزود مع النموذج")
+
+    found = {cfg.name: (cfg, adapter)
+             for cfg, adapter in registry.adapters()}
+    if provider not in found or found[provider][1] is None:
+        raise ModelSelectionError(f"مزود غير مسجّل: {provider}")
+    cfg, adapter = found[provider]
+    if not cfg.enabled:
+        raise ModelSelectionError(f"المزود معطَّل: {provider}")
+    if not adapter.is_configured():
+        raise ModelSelectionError(f"المزود غير مُعدّ (المفتاح ناقص): {provider}")
+
+    allowed = _models_for(cfg, adapter, fetcher)
+    if not model:
+        model = adapter.effective_model()
+    if model not in allowed:
+        raise ModelSelectionError(
+            f"نموذج غير مسجّل للمزود {provider}: {model[:60]}")
+    if model == adapter.effective_model():
+        return adapter
+    return type(adapter)(dataclasses.replace(cfg, model=model))
