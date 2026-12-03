@@ -213,7 +213,7 @@
 
     /* ------------------------------------------------------------ state */
     var world = null, cam = new Camera(), W = 1, Hh = 1, dpr = 1;
-    var selected = null, active = true, running = false, lastT = 0, accum = 0, lastSave = 0, fpsEma = 30;
+    var scAcc = 0, selected = null, active = true, running = false, lastT = 0, accum = 0, lastSave = 0, fpsEma = 30;
     var vp = m4();
     var els = { houses: {}, places: {}, names: {}, bubbles: {}, badges: {} };
     var overlay = $('overlay');
@@ -230,9 +230,16 @@
       });
     }
 
+    function setupShopLabels() {
+      els.shops = {};
+      (L.shopLabels || []).forEach(function (sl) { var e = mk('div', 'tag shop'); e.textContent = sl.icon + ' ' + sl.nameAr; els.shops[sl.id] = e; });
+    }
     function load(payload) {
       var recs = payload.records || [];
-      world = new E.World(recs, { minutesPerSecond: payload.minutesPerSecond || 1.2, startMinutes: payload.clockMinutes });
+      world = new E.World(recs, { minutesPerSecond: payload.minutesPerSecond || 1.2, startMinutes: payload.clockMinutes, society: payload.society || null });
+      mindQ = [];
+      world.on(function (e) { if (e.type === 'mind' && e.id === 'nemo') mindQ.push({ op: e.op, kind: e.kind, item: e.item }); });
+      queueNemoAll();
       world.robots.forEach(function (r) {
         var n = mk('div', 'tag name'); n.style.setProperty('--c', r.rec.identity.color); n.textContent = r.rec.identity.nameAr;
         els.names[r.id] = n;
@@ -243,6 +250,18 @@
       world.markAllDirty();
       goOverview(true);
       bridge('ready');
+    }
+
+    // يُرسَل كل ما في سجل Nemo من حياة العالم إلى جسر Dart ليُنسخ إلى عقله المحلي (Dart يتجاهل المكرر).
+    function queueNemoAll() {
+      var r = world && world.byId.nemo; if (!r) return;
+      var S = E.society.Mind;
+      S.all(r.rec, { includeDisabled: false }).forEach(function (e) { if (e.cat !== 'skill') mindQ.push({ op: 'add', kind: e.cat, item: e.item }); });
+      r.rec.skills.forEach(function (sk) { mindQ.push({ op: 'update', kind: 'skill', item: sk }); });
+    }
+    function flushMind(force) {
+      if (!mindQ.length) return;
+      while (mindQ.length) bridge('mind:' + JSON.stringify(mindQ.splice(0, 60)));
     }
 
     /* ------------------------------------------------------------- views */
@@ -278,8 +297,10 @@
     var hud = {
       clock: $('clock'), card: $('card'), cardName: $('cardName'), cardAct: $('cardAct'), cardSub: $('cardSub'),
       bOver: $('bOver'), bNemo: $('bNemo'), bHouse: $('bHouse'), bIn: $('bIn'), bOut: $('bOut'),
-      cFollow: $('cFollow'), cHouse: $('cHouse'), cClose: $('cClose')
+      cFollow: $('cFollow'), cHouse: $('cHouse'), cClose: $('cClose'),
+      score: $('score'), scT: $('scT'), scS: $('scS'), scP: $('scP'), scG: $('scG'), bExp: $('bExp'), bCol: $('bCol'), bAg: $('bAg')
     };
+    var mindQ = [], mindT = 0, expanded = false, scKey = '';
     function refreshHud() {
       if (!hud.bOver) return;
       hud.bOver.classList.toggle('on', cam.mode === 'overview');
@@ -288,6 +309,26 @@
       hud.card.style.display = selected && world ? 'block' : 'none';
     }
     function two(n) { return (n < 10 ? '0' : '') + n; }
+    function updateScore() {
+      if (!hud.score || !world) return;
+      var mv = world.matchView(), key = mv ? JSON.stringify([mv.phase, mv.clock, mv.teams && mv.teams.map(function (t) { return t.score; }), mv.flash && mv.flash.scorer, mv.ready, mv.finished]) : '';
+      if (key === scKey) return; scKey = key;
+      if (doc.body && doc.body.classList) doc.body.classList.toggle('mlive', !!mv);
+      if (!mv) { hud.score.style.display = 'none'; return; }
+      hud.score.style.display = 'block';
+      function clr(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+      clr(hud.scT); clr(hud.scS); clr(hud.scP); clr(hud.scG);
+      if (!mv.teams) { hud.scT.textContent = '⚽ المباراة #' + mv.no; hud.scS.textContent = 'الوكلاء يتجهون إلى الملعب (' + mv.ready + '/10)'; return; }
+      function team(t) { var d = doc.createElement('span'); d.className = 'tm'; d.textContent = t.name; d.style.setProperty('--c', t.color); return d; }
+      hud.scT.textContent = '⚽ المباراة #' + mv.no + (mv.finished ? ' — انتهت' : '');
+      var line = doc.createElement('span'); line.className = 'ln';
+      line.appendChild(team(mv.teams[0])); var sc = doc.createElement('b'); sc.textContent = mv.teams[0].score + ' : ' + mv.teams[1].score; line.appendChild(sc); line.appendChild(team(mv.teams[1])); hud.scS.appendChild(line);
+      var tm = doc.createElement('div'); tm.className = 'clk'; tm.textContent = mv.clock; hud.scS.appendChild(tm);
+      mv.teams.forEach(function (t) { var p = doc.createElement('div'); p.className = 'pl'; p.style.setProperty('--c', t.color); p.textContent = t.players.map(function (x) { return x.num + '.' + x.name + (x.goals ? '⚽' + x.goals : ''); }).join('  '); hud.scP.appendChild(p); });
+      if (mv.finished) hud.scG.textContent = mv.winner ? '🏆 الفائز: ' + mv.winner : '🤝 تعادل';
+      else if (mv.flash) hud.scG.textContent = '⚽ هدف! ' + mv.flash.scorer;
+      else if (mv.goals.length) hud.scG.textContent = 'الأهداف: ' + mv.goals.map(function (g) { return g.scorer + ' ' + g.minute + "'" ; }).join(' · ');
+    }
     function updateHud() {
       if (!world) return;
       var h = world.hour(), hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
@@ -323,9 +364,9 @@
     }
 
     function drawRobot(r, sel) {
-      var rec = r.rec, col = hexStr(rec.identity.color), t = r.anim;
+      var rec = r.rec, col = hexStr(r.matchColor || rec.identity.color), t = r.anim, look = (rec.profile && rec.profile.look) || null;
       var dark = [0.16, 0.18, 0.22], light = [0.95, 0.96, 0.98], eye = [0.45, 1, 0.95];
-      var sc = rec.id === 'nemo' ? 1.18 : 1;
+      var sc = rec.id === 'nemo' ? 1.18 : (look && look.height ? look.height : 1);
       var base = mul(translate(r.x, Math.max(0, r.poseY) * 0, r.z), mul(rotY(r.heading), scale(sc, sc, sc)));
       var pose = r.pose, swing = 0, arm = 0, yoff = 0;
       if (pose === 'walk') { swing = Math.sin(t * 9) * 0.7; arm = -swing * 0.7; yoff = Math.abs(Math.sin(t * 9)) * 0.05; }
@@ -356,7 +397,34 @@
       part(m, 0, 1.25, 0.225, 0.4, 0.22, 0.03, dark);
       part(m, -0.09, 1.26, 0.245, 0.08, 0.08, 0.02, eye); part(m, 0.09, 1.26, 0.245, 0.08, 0.08, 0.02, eye);
       part(m, 0, 1.5, 0, 0.04, 0.14, 0.04, dark);
-      part(m, 0, 1.6, 0, 0.1, 0.1, 0.1, col);
+      part(m, 0, 1.6, 0, 0.1, 0.1, 0.1, hexStr(rec.identity.color));
+      if (look) drawLook(m, look, r);
+    }
+
+    // تفاصيل مميِّزة لكل وكيل (إضافات فقط؛ مجسم الروبوت الأصلي كما هو)
+    function drawLook(m, look, r) {
+      var hc = hexStr(look.hairColor || '#333333'), RED = [0.85, 0.22, 0.18], BLK = [0.08, 0.08, 0.1];
+      switch (look.hair) {
+        case 'short': part(m, 0, 1.45, 0, 0.54, 0.07, 0.46, hc); break;
+        case 'long': part(m, 0, 1.45, 0, 0.54, 0.07, 0.46, hc); part(m, 0, 1.2, -0.23, 0.54, 0.4, 0.06, hc); part(m, -0.28, 1.22, 0, 0.05, 0.34, 0.44, hc); part(m, 0.28, 1.22, 0, 0.05, 0.34, 0.44, hc); break;
+        case 'bun': part(m, 0, 1.45, 0, 0.54, 0.07, 0.46, hc); part(m, 0, 1.56, -0.08, 0.18, 0.16, 0.18, hc); break;
+        case 'tuft': part(m, 0, 1.47, 0.02, 0.16, 0.12, 0.16, hc); break;
+        case 'ponytail': part(m, 0, 1.45, 0, 0.54, 0.07, 0.46, hc); part(m, 0, 1.15, -0.3, 0.12, 0.42, 0.1, hc); break;
+        case 'bob': part(m, 0, 1.45, 0, 0.56, 0.09, 0.48, hc); part(m, -0.29, 1.28, 0, 0.06, 0.3, 0.44, hc); part(m, 0.29, 1.28, 0, 0.06, 0.3, 0.44, hc); break;
+        case 'messy': part(m, 0, 1.45, 0, 0.54, 0.07, 0.46, hc); part(m, -0.18, 1.52, 0, 0.12, 0.1, 0.12, hc); part(m, 0.02, 1.55, 0.04, 0.12, 0.13, 0.12, hc); part(m, 0.2, 1.5, -0.04, 0.12, 0.09, 0.12, hc); break;
+      }
+      switch (look.acc) {
+        case 'glasses': part(m, -0.1, 1.27, 0.236, 0.15, 0.13, 0.012, BLK); part(m, 0.1, 1.27, 0.236, 0.15, 0.13, 0.012, BLK); part(m, -0.09, 1.26, 0.25, 0.08, 0.08, 0.02, [0.45, 1, 0.95]); part(m, 0.09, 1.26, 0.25, 0.08, 0.08, 0.02, [0.45, 1, 0.95]); break;
+        case 'cap': part(m, 0, 1.48, 0, 0.56, 0.09, 0.48, RED); part(m, 0, 1.45, 0.3, 0.4, 0.03, 0.16, [0.6, 0.14, 0.12]); break;
+        case 'headband': part(m, 0, 1.39, 0, 0.55, 0.06, 0.46, RED); break;
+        case 'beret': part(m, 0.05, 1.48, 0, 0.5, 0.07, 0.46, [0.48, 0.18, 0.3]); break;
+        case 'chef': part(m, 0, 1.46, 0, 0.5, 0.06, 0.44, [1, 1, 1]); part(m, 0, 1.62, 0, 0.42, 0.28, 0.38, [1, 1, 1]); break;
+        case 'helmet': part(m, 0, 1.5, 0, 0.58, 0.14, 0.5, [0.95, 0.76, 0.19]); break;
+        case 'goggles': part(m, 0, 1.4, 0.19, 0.5, 0.07, 0.1, [0.18, 0.44, 0.56]); break;
+        case 'mic': part(m, 0.4, 0.8, 0.22, 0.05, 0.2, 0.05, BLK); part(m, 0.4, 0.93, 0.22, 0.1, 0.1, 0.1, [0.5, 0.5, 0.55]); break;
+        case 'headset': part(m, -0.28, 1.25, 0, 0.06, 0.18, 0.12, BLK); part(m, 0.28, 1.25, 0, 0.06, 0.18, 0.12, BLK); part(m, 0, 1.46, 0, 0.5, 0.04, 0.06, BLK); break;
+      }
+      if (r.mt && r.mt.num && r.mt.phase !== 'gather') part(m, 0, 0.8, -0.18, 0.22, 0.22, 0.03, [1, 1, 1]); // لوحة رقم اللاعب على الظهر
     }
 
     function drawShadowsAndRings() {
@@ -409,6 +477,11 @@
         var p = project(vp, pl.labelPos.x, pl.labelPos.y, pl.labelPos.z, cw, ch);
         place(e, p);
       });
+      (L.shopLabels || []).forEach(function (sl) {
+        var e = els.shops && els.shops[sl.id]; if (!e) return;
+        if (cam.dist > 34) { e.style.display = 'none'; return; }
+        place(e, project(vp, sl.x, sl.y, sl.z, cw, ch));
+      });
       world.robots.forEach(function (r) {
         var head = project(vp, r.x, 2.0 * (r.id === 'nemo' ? 1.18 : 1) + (r.pose === 'lie' ? -0.4 : 0), r.z, cw, ch);
         var n = els.names[r.id];
@@ -455,6 +528,8 @@
         drawShadowsAndRings();
         drawDynamic();
         updateOverlay();
+        scAcc += dt; if (scAcc > 0.2) { scAcc = 0; updateScore(); }
+        mindT += dt; if (mindT > 1.5) { mindT = 0; flushMind(); }
         accum += dt;
         if (accum > 0.5) { accum = 0; updateHud(); }
         lastSave += dt;
@@ -465,14 +540,15 @@
     function save(all) {
       if (!world) return;
       var recs = world.collect(!!all);
-      if (!Object.keys(recs).length && !all) return;
-      bridge('save:' + JSON.stringify({ clockMinutes: Math.round(world.clock.minutes * 10) / 10, robots: recs }));
+      if (!Object.keys(recs).length && !all && !world.societyDirty) return;
+      var soc = world.collectSociety(!!all);
+      bridge('save:' + JSON.stringify({ clockMinutes: Math.round(world.clock.minutes * 10) / 10, robots: recs, society: soc }));
     }
 
     function setActive(v) {
       active = !!v;
       if (active) { if (!running) { running = true; lastT = win.performance ? win.performance.now() : 0; win.requestAnimationFrame(frame); } }
-      else { running = false; save(true); }
+      else { running = false; flushMind(); save(true); }
     }
 
     /* ---------------------------------------------------------- picking */
@@ -560,20 +636,33 @@
     bind(hud.cFollow, function () { if (selected) follow(selected); });
     bind(hud.cHouse, function () { if (selected && world.byId[selected]) houseView(world.byId[selected].houseIdx); });
     bind(hud.cClose, function () { selected = null; refreshHud(); });
+    bind(hud.bExp, function () { api.setExpanded(true); bridge('ui:expand'); });
+    bind(hud.bCol, function () { api.setExpanded(false); bridge('ui:collapse'); });
+    bind(hud.bAg, function () { if (api.onOpenAgents) api.onOpenAgents(); });
 
     /* ------------------------------------------------------------ public */
     var api = {
       load: function (json) { try { load(typeof json === 'string' ? JSON.parse(json) : json); } catch (e) { bridge('error:load:' + (e && e.message)); } },
       setActive: setActive,
-      flush: function () { save(true); },
+      flush: function () { flushMind(); save(true); },
+      universityNeeds: function () {
+        if (!world) return '[]';
+        var U = E.society.Uni, CC = E.society.Curriculum, needs = {};
+        world.robots.forEach(function (r) { var u = U.ensure(r.rec); if (u.graduated) return; U.subjectsOf(r.rec, world.society, u.year, u.semester).forEach(function (s) { if (s.waiting && !needs[s.id]) needs[s.id] = { id: s.id, name: s.name, major: CC.MAJORS[u.major].name, year: u.year }; }); });
+        return JSON.stringify(Object.keys(needs).map(function (k) { return needs[k]; }));
+      },
       nemoCall: function () { if (!world) return; var e = cam.eye(); world.userCall('nemo', e[0], e[2]); },
       nemoReply: function (t) { if (world) world.nemoReply('nemo', t); },
       nemoRelease: function () { if (world) world.userRelease('nemo'); },
       follow: follow, overview: function () { goOverview(false); }, houseView: houseView,
+      setExpanded: function (v) { expanded = !!v; if (hud.bExp) hud.bExp.style.display = expanded ? 'none' : ''; if (hud.bCol) hud.bCol.style.display = expanded ? '' : 'none'; },
+      importLessons: function (json) { if (!world) return 0; var n = E.society.Uni.importLessons(world.society, typeof json === 'string' ? JSON.parse(json) : json); world.societyDirty = true; return n; },
+      startMatch: function () { return world ? world.startMatch({ trigger: 'manual' }) : null; },
+      flushMind: flushMind,
       _state: function () { return { world: world, cam: cam, selected: selected }; },
       _pick: pick
     };
-    setupLabels();
+    setupLabels(); setupShopLabels();
     resize();
     canvas.addEventListener('webglcontextlost', function (e) { if (e.preventDefault) e.preventDefault(); running = false; bridge('error:contextlost'); });
     return api;

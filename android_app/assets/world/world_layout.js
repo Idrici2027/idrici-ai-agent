@@ -463,6 +463,20 @@
     tree(-37.5, 25, 0.9); tree(-14.5, 25, 0.9);
   }
 
+  var MARKET_SHOPS = [
+    { id: 'clothes', nameAr: 'محل الملابس', icon: '👕', col: 0x4f9fd9 }, { id: 'shoes', nameAr: 'محل الأحذية', icon: '👟', col: 0x8a5a3c },
+    { id: 'veg', nameAr: 'محل الخضروات', icon: '🥕', col: 0x58a85a }, { id: 'fruit', nameAr: 'محل الفواكه', icon: '🍎', col: 0xe85b5b },
+    { id: 'meat', nameAr: 'محل اللحوم', icon: '🥩', col: 0xb04a4a }, { id: 'fish', nameAr: 'محل الأسماك', icon: '🐟', col: 0x4a90b8 },
+    { id: 'grain', nameAr: 'محل الحبوب والبقوليات', icon: '🌾', col: 0xd9b45a }, { id: 'grocery', nameAr: 'محل المواد الغذائية', icon: '🧂', col: 0xe9923b },
+    { id: 'bakery', nameAr: 'المخبز', icon: '🍞', col: 0xc98a4a }, { id: 'sweets', nameAr: 'محل الحلويات', icon: '🍰', col: 0xe36f9a },
+    { id: 'drinks', nameAr: 'محل المشروبات', icon: '🥤', col: 0x45b8ac }, { id: 'home', nameAr: 'محل مستلزمات المنزل', icon: '🧹', col: 0xb07cd8 }
+  ];
+  var shopLabels = [];
+  function shade(c, f) {
+    var r = Math.min(255, Math.round(((c >> 16) & 255) * f)), g = Math.min(255, Math.round(((c >> 8) & 255) * f)), b = Math.min(255, Math.round((c & 255) * f));
+    return (r << 16) | (g << 8) | b;
+  }
+
   function buildMarket() {
     var P = { id: 'market', nameAr: 'السوق', kind: 'public', open: [9, 20], spots: [], icon: '🛒' };
     places.market = P;
@@ -471,27 +485,35 @@
     node('mk:gate', 0, 25.4, null, 'spot');
     node('mk:aisleMid', 0, 32.2, null, 'spot');
     edge('st2:0', 'mk:yard'); edge('mk:yard', 'mk:gate'); edge('mk:gate', 'mk:aisleMid');
-    var stallX = [-6.5, 0, 6.5];
-    var colors = [0xe85b5b, 0xf0b13d, 0x4f9fd9, 0x7cc47f, 0xb07cd8, 0xe36f9a];
-    var goods = [COL.red, COL.yellow, COL.green, COL.tan, 0xe9923b, 0xb05cc0];
-    var n = 0;
+    // 12 محلاً (صفّان × 6): الترتيب = ترتيب SHOPS في world_curriculum.js (معرّف المحل يربط المخزون والأسعار).
+    var stallX = [-9, -5.4, -1.8, 1.8, 5.4, 9];
     var prevL = 'mk:aisleMid', prevR = 'mk:aisleMid';
     stallX.forEach(function (x, i) {
-      var hub = x === 0 ? 'mk:aisleMid' : node('mk:aisle' + i, x, 32.2, null, 'spot');
-      if (x < 0) { edge(prevL, hub); prevL = hub; }
-      if (x > 0) { edge(prevR, hub); prevR = hub; }
+      var hub = node('mk:aisle' + i, x, 32.2, null, 'spot');
+      if (x < 0) { if (i === 2) edge('mk:aisleMid', hub); else edge('mk:aisle' + (i + 1), hub); }
+      else { if (i === 3) edge('mk:aisleMid', hub); else edge('mk:aisle' + (i - 1), hub); }
+    });
+    stallX.forEach(function (x, i) {
+      var hub = 'mk:aisle' + i;
       [[28.4, 30.3, 1], [36.2, 34.2, -1]].forEach(function (rowDef, ri) {
-        var zs = rowDef[0], zc = rowDef[1], dir = rowDef[2];
-        var c = colors[(i + ri * 3) % colors.length];
-        add(x, 0, zs, 3.0, 0.95, 1.1, COL.crate);
+        var zs = rowDef[0], zc = rowDef[1], dir = rowDef[2], idx = ri * 6 + i, sh = MARKET_SHOPS[idx];
+        var c = sh.col, back = zs - dir * 0.95;
+        add(x, 0, zs, 3.0, 0.95, 1.1, COL.crate);                 // طاولة البيع
         add(x - 1.35, 0, zs, 0.14, 2.3, 0.14, COL.trunk);
         add(x + 1.35, 0, zs, 0.14, 2.3, 0.14, COL.trunk);
-        add(x, 2.3, zs, 3.3, 0.14, 1.9, c);                 // مظلة
-        add(x - 0.9, 0.95, zs, 0.6, 0.3, 0.6, goods[n % goods.length]);
-        add(x, 0.95, zs, 0.6, 0.3, 0.6, goods[(n + 2) % goods.length]);
-        add(x + 0.9, 0.95, zs, 0.6, 0.3, 0.6, goods[(n + 4) % goods.length]);
-        n++;
-        addSpot(P, 'stall' + (ri * 3 + i), x, zc, 0, dir, 'shop', hub);
+        add(x, 2.3, zs, 3.3, 0.14, 1.9, c);                       // مظلة بلون المحل
+        add(x, 2.46, zs + dir * 0.98, 2.7, 0.5, 0.08, c);         // لافتة الاسم
+        add(x, 0, back, 3.0, 1.9, 0.22, COL.shelf);               // رف خلفي
+        for (var tier = 0; tier < 3; tier++) for (var k = 0; k < 4; k++) {
+          add(x - 1.05 + k * 0.7, 0.35 + tier * 0.55, back + dir * 0.22, 0.42, 0.3, 0.3, shade(c, 0.75 + ((k + tier) % 3) * 0.22));
+        }
+        for (var q = 0; q < 3; q++) {                                // منتجات على الطاولة + بطاقات أسعار
+          add(x - 0.9 + q * 0.9, 0.95, zs, 0.55, 0.3, 0.55, shade(c, 0.8 + q * 0.2));
+          add(x - 0.9 + q * 0.9, 0.78, zs + dir * 0.58, 0.4, 0.16, 0.04, 0xfffbe6);
+        }
+        shopLabels.push({ id: sh.id, nameAr: sh.nameAr, icon: sh.icon, x: x, y: 3.3, z: zs + dir * 0.98 });
+        addSpot(P, 'stall' + idx, x, zc, 0, dir, 'shop', hub);
+        P.spots[P.spots.length - 1].shop = sh.id;
       });
     });
     // براميل وصناديق زينة
@@ -594,6 +616,6 @@
   return {
     BOUNDS: BOUNDS, HOUSE_W: HOUSE_W, HOUSE_D: HOUSE_D, WALL_H: WALL_H,
     boxes: boxes, nodes: nodes, edges: edges, places: places, houses: houses,
-    labels: labels, benches: benches, ACT_ICON: ACT_ICON, COL: COL
+    labels: labels, shopLabels: shopLabels, marketShops: MARKET_SHOPS, benches: benches, ACT_ICON: ACT_ICON, COL: COL
   };
 });
