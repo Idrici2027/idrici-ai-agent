@@ -789,6 +789,37 @@ async def rename_conversation(
 # Experiences and skills (what the agent has learned)
 # ---------------------------------------------------------
 
+class UniversitySubject(BaseModel):
+    id: str = Field(min_length=3, max_length=40)
+    name: str = Field(min_length=1, max_length=80)
+    major: str = Field(default="", max_length=60)
+    year: int = Field(default=1, ge=1, le=4)
+
+
+class UniversityLessonsRequest(BaseModel):
+    subjects: list[UniversitySubject] = Field(default_factory=list, max_length=12)
+
+
+@app.post("/university/lessons", dependencies=[Depends(require_api_key)])
+async def university_lessons(req: UniversityLessonsRequest):
+    """دروس الجامعة الافتراضية من الإنترنت (ويكيبيديا العربية، مجاناً).
+
+    كل درس يعود بـ url وتاريخ الجلب و trust=imported (غير موثّق). لا يُحفظ
+    شيء على الخادم: الهاتف هو الذي يحتفظ بالدروس وبسجلات الطلاب.
+    """
+    from starlette.concurrency import run_in_threadpool
+    from app.agent.university import PROVIDER, fetch_lessons
+
+    items = await run_in_threadpool(fetch_lessons, [s.model_dump() for s in req.subjects])
+    from datetime import datetime, timezone
+
+    return {
+        "provider": PROVIDER,
+        "fetchedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "items": items,
+    }
+
+
 @app.get("/experiences", dependencies=[Depends(require_api_key)])
 async def list_experiences(
     owner_id: str = Depends(get_conversation_owner),
