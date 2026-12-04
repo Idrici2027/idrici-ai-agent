@@ -28,6 +28,10 @@ dependencies:
   # منتقي الملفات الأصلي في Android لمرفقات المحادثة (يعمل من API 21). الإصدار
   # غير موثّق على pub.dev (لا شبكة وقت الكتابة): تحقق عند `flutter pub get`.
   file_picker: ^8.1.2
+  # منتقي صور Android الأصلي (يعيد ملفاً مقروءاً حتى لعناوين content://). يُستخدم
+  # للصور أولاً، وfile_picker احتياطاً. الإصدار غير موثّق (لا شبكة): تحقق عند
+  # `flutter pub get`.
+  image_picker: ^1.1.2
 
 dev_dependencies:
   flutter_test:
