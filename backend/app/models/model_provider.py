@@ -47,6 +47,28 @@ VISION_INSTRUCTION = (
     "image is too dark or unclear."
 )
 
+# صور رفعها المستخدم من الهاتف (مرفقات): ليست لقطة الكاميرا الحية. تُوصف للنموذج
+# بصدق حتى لا يُقال له إنها صورة المستخدم الآن (كان VISION_INSTRUCTION يُطبَّق
+# على كل صورة).
+ATTACHED_IMAGE_INSTRUCTION = (
+    "The user attached one or more image files from their phone. They are "
+    "ordinary uploaded images, not a live camera photo. Look at them "
+    "carefully and answer from what is actually visible; describe only what "
+    "you can really see, never identify anyone from their face, and say so "
+    "plainly if an image is unclear, cropped or unreadable."
+)
+
+
+
+class AttachedImagePart(dict):
+    """جزء صورة رفعها المستخدم مرفقاً (لا لقطة الكاميرا الحية).
+
+    نوع فرعي من dict بلا أي مفتاح إضافي: يتساوى مع الجزء العادي ويُسلسَل مثله
+    تماماً، فلا يصل شيء زائد إلى أي مزود، لكن الوسيط يميّزه بالنوع. أي صورة
+    غير موسومة تُعامَل كلقطة كاميرا كما كان السلوك دائماً.
+    """
+
+
 # الاسم العربي الصحيح للوكيل عند التعريف بنفسه بالعربية (C6).
 # الاسم الإنجليزي يبقى كما هو في المحادثات الإنجليزية.
 ARABIC_AGENT_NAME = "إدريسي AI"
@@ -110,6 +132,40 @@ def has_image(messages: list[dict[str, Any]]) -> bool:
         split_content(message.get("content", ""))[1] is not None
         for message in messages
     )
+
+
+def split_content_all(content: Any) -> tuple[str, list[tuple[str, bool]]]:
+    """(النص، [(صورة base64، هل هي لقطة كاميرا؟), ...]) بكل الصور لا آخرها فقط."""
+    if isinstance(content, str):
+        return content, []
+
+    texts: list[str] = []
+    images: list[tuple[str, bool]] = []
+
+    for part in content or []:
+        if part.get("type") == "text":
+            texts.append(part.get("text", ""))
+
+        elif part.get("type") == "image_url":
+            url = (part.get("image_url") or {}).get("url", "")
+
+            if url.startswith("data:") and "," in url:
+                images.append(
+                    (url.split(",", 1)[1],
+                     not isinstance(part, AttachedImagePart))
+                )
+
+    return "\n".join(texts), images
+
+
+def image_sources(messages: list[dict[str, Any]]) -> tuple[bool, bool]:
+    """(توجد لقطة كاميرا؟، توجد صور مرفقة؟) عبر كل الرسائل."""
+    camera = attached = False
+    for message in messages:
+        for _b64, is_camera in split_content_all(message.get("content", ""))[1]:
+            camera = camera or is_camera
+            attached = attached or not is_camera
+    return camera, attached
 
 
 class ModelProvider(Protocol):
