@@ -79,9 +79,12 @@ from app.providers.registry import (  # noqa: E402
 from app.providers.router import (  # noqa: E402
     NEED_NONE,
     NEED_PREFERRED,
+    NEED_REQUIRED,
+    NoSuitableProvider,
     ProviderRouter,
     TaskRequirements,
 )
+from app.models.model_provider import AttachedImagePart  # noqa: E402
 
 MAX_MESSAGE_CHARS = 8000
 MAX_HISTORY_MESSAGES = 20
@@ -1927,7 +1930,18 @@ async def chat(
                 process_attachments,
                 [a.model_dump() for a in request.attachments])
         except AttachmentError as exc:
+            print(f"ATTACHMENT REJECTED: {exc}", flush=True)
             raise HTTPException(status_code=400, detail=str(exc)) from None
+        print(f"ATTACHMENTS: files={len(att.names)} "
+              f"images_requested={att.images_requested} "
+              f"images_ready={len(att.images)} notes={len(att.notes)}",
+              flush=True)
+        # صور أُرسلت لكن لم تُجهَّز أيٌّ منها: لا نُجيب كأن شيئاً حُلّل.
+        if att.images_requested > 0 and not att.images and not att.text:
+            raise HTTPException(
+                status_code=400,
+                detail="تعذّر تجهيز الصور المرفقة، فلم تُرسل إلى النموذج: "
+                       + "؛ ".join(att.notes[:3]))
 
     # If a saved conversation was supplied, use its actual stored history.
     # Otherwise preserve compatibility with the old history parameter.
@@ -1963,22 +1977,29 @@ async def chat(
     message_text = request.message
     if att is not None and att.text:
         message_text = f"{request.message}\n\n{att.text}"
-    all_images = ([image] if image else []) + (att.images if att else [])
+    attached_images = list(att.images) if att else []
+    all_images = ([image] if image else []) + attached_images
 
     if all_images:
+        # صور المرفقات تُميَّز بنوعها (AttachedImagePart) عن لقطة الكاميرا دون أي
+        # مفتاح إضافي في الطلب. كل الصور تصل، لا الأخيرة فقط.
         user_content: Any = [
             {
                 "type": "text",
                 "text": message_text,
             },
-            *[
-                {
+            *(
+                [{
                     "type": "image_url",
-                    "image_url": {
-                        "url": f"data:image/jpeg;base64,{img}",
-                    },
-                }
-                for img in all_images
+                    "image_url": {"url": f"data:image/jpeg;base64,{image}"},
+                }] if image else []
+            ),
+            *[
+                AttachedImagePart(
+                    type="image_url",
+                    image_url={"url": f"data:image/jpeg;base64,{img}"},
+                )
+                for img in attached_images
             ],
         ]
 
@@ -2081,8 +2102,36 @@ async def chat(
     provider = None
     try:
         # B107: الصورة تفضّل مزوداً يدعم الرؤية دون أن ترفض غيره (سلوك B105).
-        provider = chosen or get_provider(TaskRequirements(
-            vision=NEED_PREFERRED if all_images else NEED_NONE))
+        if attached_images:
+            # صور المستخدم المرفقة: الرؤية شرط لا تفضيل. لا تجاهل صامت لها.
+            if chosen is not None:
+                provider = chosen
+            else:
+                try:
+                    provider = get_provider(TaskRequirements(
+                        vision=NEED_REQUIRED))
+                except NoSuitableProvider:
+                    print("IMAGE REQUEST REFUSED: no vision-capable "
+                          "provider is configured", flush=True)
+                    raise HTTPException(
+                        status_code=400,
+                        detail="لا يوجد مزود يدعم تحليل الصور مُعدّ في "
+                               "الخادم الآن. لم تُرسل الصور.") from None
+            caps = getattr(provider, "capabilities", None)
+            model_name = (provider.effective_model()
+                          if hasattr(provider, "effective_model") else "")
+            if caps is not None and not caps.vision:
+                print(f"IMAGE REQUEST REFUSED: "
+                      f"{getattr(provider, 'name', '?')}/{model_name} "
+                      "has no vision support", flush=True)
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"النموذج المختار ({model_name}) "
+                           "لا يدعم تحليل الصور، فلم تُرسل الصور. اختر نموذجاً "
+                           "يدعم الرؤية من قائمة النماذج أو أزل الصور.")
+        else:
+            provider = chosen or get_provider(TaskRequirements(
+                vision=NEED_PREFERRED if all_images else NEED_NONE))
 
         # B108: نفس السلوك، مع تصنيف فشل الطلب (اتصال/مهلة/حد/API) وتسجيله.
         result = await tracked_generate(provider, messages)
@@ -2128,8 +2177,19 @@ async def chat(
         }
         if chosen is not None:
             payload["model"] = chosen.effective_model()
-        if att is not None and att.notes:
-            payload["attachment_notes"] = att.notes
+        notes_out = list(att.notes) if att is not None else []
+        if attached_images:
+            payload["attachment_images"] = len(attached_images)
+            used = result.get("vision_model_used")
+            if used and hasattr(provider, "effective_model") \
+                    and used != provider.effective_model():
+                # الصور حُلّلت بنموذج الرؤية المضبوط، لا بالنموذج المختار.
+                notes_out.append(
+                    f"حُلّلت الصور بنموذج الرؤية {used} لأن النموذج المختار "
+                    "نصّي.")
+                payload["vision_model_used"] = used
+        if notes_out:
+            payload["attachment_notes"] = notes_out
         if result.get("image_ignored"):
             payload["image_ignored"] = True
         if local_ctx is not None:
