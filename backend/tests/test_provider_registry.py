@@ -102,9 +102,9 @@ class SeedingTests(Base):
         self.assertTrue(by["groq"]["is_default"])
         self.assertTrue(by["gemini"]["enabled"])
         self.assertFalse(by["gemini"]["is_default"])
-        self.assertTrue(by["fortytwo"]["enabled"])
-        self.assertFalse(by["fortytwo"]["is_default"])
-        self.assertEqual(set(by), {"groq", "gemini", "fortytwo"})
+        self.assertTrue(by["openrouter"]["enabled"])
+        self.assertFalse(by["openrouter"]["is_default"])
+        self.assertEqual(set(by), {"groq", "gemini", "openrouter"})
 
     def test_seed_is_idempotent(self):
         self.reg.ensure_seeded()
@@ -115,9 +115,9 @@ class SeedingTests(Base):
         self.reg.remove("gemini")
         again = ProviderRegistry(MemoryStore(self.path))
         self.assertEqual(
-            {p["name"] for p in again.list()}, {"groq", "fortytwo"})
+            {p["name"] for p in again.list()}, {"groq", "openrouter"})
 
-    def test_existing_database_gets_fortytwo_and_enables_gemini_once(self):
+    def test_existing_database_gets_openrouter_removes_fortytwo_and_enables_gemini_once(self):
         # محاكاة قاعدة قديمة فيها Groq وGemini فقط، بلا علامة الترحيل الجديدة.
         self.reg.settings.insert(
             ProviderConfig(name="groq", kind="groq", label="Groq",
@@ -128,12 +128,13 @@ class SeedingTests(Base):
 
         by = {p["name"]: p for p in self.reg.list()}
         self.assertTrue(by["gemini"]["enabled"])
-        self.assertIn("fortytwo", by)
-        self.assertTrue(by["fortytwo"]["enabled"])
+        self.assertIn("openrouter", by)
+        self.assertTrue(by["openrouter"]["enabled"])
+        self.assertNotIn("fortytwo", by)
 
-        # حذف FortyTwo بعد الترحيل لا يعيده في كل تشغيل.
-        self.reg.remove("fortytwo")
-        self.assertNotIn("fortytwo", {p["name"] for p in self.reg.list()})
+        # حذف OpenRouter بعد الترحيل لا يعيده في كل تشغيل.
+        self.reg.remove("openrouter")
+        self.assertNotIn("openrouter", {p["name"] for p in self.reg.list()})
 
     def test_table_created_by_store_init(self):
         conn = sqlite3.connect(self.path)

@@ -19,7 +19,7 @@ from app.agent.memory import MemoryStore  # noqa: E402
 from app.providers import model_catalog as cat  # noqa: E402
 from app.providers.registry import ProviderRegistry  # noqa: E402
 
-ENV = ("GROQ_API_KEY", "GEMINI_API_KEY", "FORTYTWO_API_KEY", "IDRICI_PROVIDER")
+ENV = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "IDRICI_PROVIDER")
 
 
 class CatalogTests(unittest.TestCase):
@@ -38,64 +38,64 @@ class CatalogTests(unittest.TestCase):
             if v is not None:
                 os.environ[k] = v
 
-    def _ft(self):
-        os.environ["FORTYTWO_API_KEY"] = "k2"
-        self.reg.update("fortytwo", {"enabled": True})
+    def _openrouter(self):
+        os.environ["OPENROUTER_API_KEY"] = "k2"
+        self.reg.update("openrouter", {"enabled": True})
 
     def test_groq_default_first(self):
         models = cat.build_catalog(self.reg)
         self.assertEqual(models[0]["provider"], "groq")
         self.assertTrue(models[0]["is_default"] and models[0]["available"])
 
-    def test_fortytwo_models_listed_separately_between_groq_and_gemini(self):
-        self._ft()
+    def test_openrouter_lists_only_free_models_between_groq_and_gemini(self):
+        self._openrouter()
         os.environ["GEMINI_API_KEY"] = "k3"
         self.reg.update("gemini", {"enabled": True})
-        fetch = lambda a: ["fortytwo-preview", "qwen/x", "deepseek/y"]  # noqa
+        fetch = lambda a: ["deepseek/deepseek-v4.1-flash-1017:free", "qwen/qwen3:free", "deepseek/paid-model"]  # noqa
         models = cat.build_catalog(self.reg, fetcher=fetch)
         order = [m["provider"] for m in models]
         self.assertEqual(order[0], "groq")
         self.assertEqual(order[-1], "gemini")
-        ft = [m["model"] for m in models if m["provider"] == "fortytwo"]
-        self.assertEqual(ft, ["fortytwo-preview", "deepseek/y", "qwen/x"])
+        free_models = [m["model"] for m in models if m["provider"] == "openrouter"]
+        self.assertEqual(free_models, ["deepseek/deepseek-v4.1-flash-1017:free", "qwen/qwen3:free"])
         self.assertTrue(all(m["available"] for m in models))
 
     def test_unconfigured_or_disabled_not_selectable(self):
         m = {x["provider"]: x for x in cat.build_catalog(self.reg)}
-        self.assertEqual(m["fortytwo"]["reason"], "not_configured")
+        self.assertEqual(m["openrouter"]["reason"], "not_configured")
         self.assertEqual(m["gemini"]["reason"], "not_configured")
         with self.assertRaises(cat.ModelSelectionError):
-            cat.resolve_target(self.reg, "fortytwo", "fortytwo-preview")
+            cat.resolve_target(self.reg, "openrouter", "deepseek/deepseek-v4.1-flash-1017:free")
         with self.assertRaises(cat.ModelSelectionError):
             cat.resolve_target(self.reg, "gemini", "gemini-3.8-flash")
 
     def test_resolve_routes_to_chosen_model(self):
-        self._ft()
-        fetch = lambda a: ["fortytwo-preview", "qwen/x"]  # noqa
-        a = cat.resolve_target(self.reg, "fortytwo", "qwen/x", fetcher=fetch)
-        self.assertEqual(a.name, "fortytwo")
-        self.assertEqual(a.effective_model(), "qwen/x")
-        self.assertIn("api.fortytwo.network/v1/chat/completions", a.chat_url())
+        self._openrouter()
+        fetch = lambda a: ["qwen/qwen3:free"]  # noqa
+        a = cat.resolve_target(self.reg, "openrouter", "qwen/qwen3:free", fetcher=fetch)
+        self.assertEqual(a.name, "openrouter")
+        self.assertEqual(a.effective_model(), "qwen/qwen3:free")
+        self.assertIn("openrouter.ai/api/v1/chat/completions", a.chat_url())
         g = cat.resolve_target(self.reg, "groq", "openai/gpt-oss-20b")
         self.assertEqual(g.name, "groq")
         self.assertIsNone(cat.resolve_target(self.reg, None, None))
 
     def test_rejects_unregistered(self):
-        self._ft()
-        fetch = lambda a: ["fortytwo-preview"]  # noqa
-        for p, m in (("nope", "x"), ("fortytwo", "evil/model"),
+        self._openrouter()
+        fetch = lambda a: ["qwen/qwen3:free"]  # noqa
+        for p, m in (("nope", "x"), ("openrouter", "paid/model"),
                      ("groq", "other"), (None, "x")):
             with self.assertRaises(cat.ModelSelectionError):
                 cat.resolve_target(self.reg, p, m, fetcher=fetch)
 
     def test_discovery_failure_keeps_configured_model_only(self):
-        self._ft()
+        self._openrouter()
 
         def boom(a):
             raise OSError("down")
         models = cat.build_catalog(self.reg, fetcher=boom)
-        ft = [m["model"] for m in models if m["provider"] == "fortytwo"]
-        self.assertEqual(ft, ["fortytwo-preview"])
+        free_models = [m["model"] for m in models if m["provider"] == "openrouter"]
+        self.assertEqual(free_models, ["deepseek/deepseek-v4.1-flash-1017:free"])
 
 
 def b64(b: bytes) -> str:
