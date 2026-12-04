@@ -23,6 +23,9 @@ _DISCOVERY_KINDS = {"openrouter"}
 _CACHE_TTL = 300.0
 _MAX_DISCOVERED = 50
 _cache: dict[str, tuple[float, list[str]]] = {}
+# النماذج التي يعلن فهرس المزود نفسه أنها تقبل الصور (architecture.input_modalities).
+# مصدر الحقيقة هو الفهرس الفعلي، لا اسم النموذج ولا افتراض أن النص يعني رؤية.
+_vision_ids: dict[str, set[str]] = {}
 
 
 class ModelSelectionError(ValueError):
@@ -31,6 +34,13 @@ class ModelSelectionError(ValueError):
 
 def clear_cache() -> None:
     _cache.clear()
+    _vision_ids.clear()
+
+
+def _accepts_images(item: dict) -> bool:
+    arch = item.get("architecture")
+    modalities = arch.get("input_modalities") if isinstance(arch, dict) else None
+    return isinstance(modalities, list) and "image" in modalities
 
 
 def _fetch_model_ids(adapter: ProviderAdapter) -> list[str]:
@@ -42,6 +52,7 @@ def _fetch_model_ids(adapter: ProviderAdapter) -> list[str]:
     with urlopen(request, timeout=5) as response:  # noqa: S310
         data = json.loads(response.read(2_000_000).decode("utf-8"))
     ids: list[str] = []
+    vision: set[str] = set()
     for item in (data.get("data") if isinstance(data, dict) else None) or []:
         mid = item.get("id") if isinstance(item, dict) else None
         # لا نعرض إلا النماذج ذات اللاحقة :free؛ سعر صفر وحده لا يكفي
@@ -49,7 +60,11 @@ def _fetch_model_ids(adapter: ProviderAdapter) -> list[str]:
         if (isinstance(mid, str) and mid.endswith(":free")
                 and 0 < len(mid) <= 120 and mid not in ids):
             ids.append(mid)
-    return ids[:_MAX_DISCOVERED]
+            if _accepts_images(item):
+                vision.add(mid)
+    ids = ids[:_MAX_DISCOVERED]
+    _vision_ids[adapter.name] = {m for m in vision if m in ids}
+    return ids
 
 
 def _models_for(cfg, adapter: ProviderAdapter, fetcher) -> list[str]:
@@ -84,6 +99,24 @@ def _models_for(cfg, adapter: ProviderAdapter, fetcher) -> list[str]:
     return models
 
 
+def model_vision(cfg, adapter: ProviderAdapter, model: str) -> tuple[bool, str]:
+    """(هل يحلّل هذا الاختيار الصور فعلاً؟، النموذج الذي سيستلمها إن اختلف).
+
+    - Gemini: كل نماذجه تقبل الصور.
+    - نموذج أعلن فهرس مزوده أنه يقبل الصور: يستلمها بنفسه.
+    - مزود له نموذج رؤية مضبوط (مثل Groq): تُوجَّه الصور إليه، ويُذكر اسمه.
+    - غير ذلك: لا رؤية. لا يُفترض أن النموذج النصي يرى الصور.
+    """
+    if adapter.kind == "gemini":
+        return True, ""
+    if model in _vision_ids.get(cfg.name, ()):
+        return True, ""
+    configured = adapter.effective_vision_model()
+    if configured:
+        return True, ("" if configured == model else configured)
+    return False, ""
+
+
 def build_catalog(registry: ProviderRegistry, *,
                   fetcher: Callable[[ProviderAdapter], list[str]] | None = None
                   ) -> list[dict[str, Any]]:
@@ -104,6 +137,7 @@ def build_catalog(registry: ProviderRegistry, *,
                   else ([adapter.effective_model()]
                         if adapter.effective_model() else []))
         for model in models:
+            vision, vision_via = model_vision(cfg, adapter, model)
             out.append({
                 "provider": cfg.name,
                 "model": model,
@@ -112,6 +146,9 @@ def build_catalog(registry: ProviderRegistry, *,
                 "kind": cfg.kind,
                 "available": available,
                 "reason": reason,
+                # دعم تحليل الصور (Vision) فقط؛ ليس إنشاء صور ولا دليلاً عليه.
+                "vision": vision,
+                "vision_via": vision_via,
                 "is_default": bool(
                     cfg.is_default and model == adapter.effective_model()),
                 # نموذج المزود المضبوط يسبق ما اكتُشف من نماذجه الأخرى.
@@ -150,6 +187,11 @@ def resolve_target(registry: ProviderRegistry, provider: str | None,
     if model not in allowed:
         raise ModelSelectionError(
             f"نموذج غير مسجّل للمزود {provider}: {model[:60]}")
+    # نموذج أعلن فهرس المزود أنه يقبل الصور: يستلمها هو نفسه (لا يُهمَل المرفق
+    # لمجرد أن المزود لا يملك نموذج رؤية منفصلاً مضبوطاً).
+    if adapter.kind != "gemini" and model in _vision_ids.get(cfg.name, ()):
+        return type(adapter)(
+            dataclasses.replace(cfg, model=model, vision_model=model))
     if model == adapter.effective_model():
         return adapter
     return type(adapter)(dataclasses.replace(cfg, model=model))

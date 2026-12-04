@@ -10,10 +10,11 @@ import base64
 from typing import Any
 
 from app.models.model_provider import (
+    ATTACHED_IMAGE_INSTRUCTION,
     FALLBACK_REPLY,
     IDENTITY_INSTRUCTION,
     VISION_INSTRUCTION,
-    split_content,
+    split_content_all,
 )
 from app.providers.base import (
     ProbeSpec,
@@ -67,28 +68,33 @@ class GeminiAdapter(ProviderAdapter):
         client = self._client()
 
         lines: list[str] = []
-        image_b64: str | None = None
+        images: list[tuple[str, bool]] = []
         for message in messages:
-            text, image = split_content(message.get("content", ""))
-            image_b64 = image or image_b64
+            text, found = split_content_all(message.get("content", ""))
+            images.extend(found)
             lines.append(f"{message.get('role', 'user')}: {text}")
 
         instruction = IDENTITY_INSTRUCTION
-        if image_b64:
-            instruction = f"{IDENTITY_INSTRUCTION} {VISION_INSTRUCTION}"
+        if any(cam for _b, cam in images):
+            instruction += f" {VISION_INSTRUCTION}"
+        if any(not cam for _b, cam in images):
+            instruction += f" {ATTACHED_IMAGE_INSTRUCTION}"
 
         prompt = f"{instruction}\n\nConversation:\n" + "\n\n".join(lines)
 
         contents: Any = prompt
-        if image_b64:
+        if images:
             from google.genai import types
 
             contents = [
                 prompt,
-                types.Part.from_bytes(
-                    data=base64.b64decode(image_b64),
-                    mime_type="image/jpeg",
-                ),
+                *[
+                    types.Part.from_bytes(
+                        data=base64.b64decode(b64),
+                        mime_type="image/jpeg",
+                    )
+                    for b64, _cam in images
+                ],
             ]
 
         response = await asyncio.to_thread(

@@ -12,10 +12,12 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from app.models.model_provider import (
+    ATTACHED_IMAGE_INSTRUCTION,
     FALLBACK_REPLY,
     IDENTITY_INSTRUCTION,
     VISION_INSTRUCTION,
     has_image,
+    image_sources,
     split_content,
 )
 from app.providers.base import (
@@ -76,7 +78,12 @@ class OpenAICompatibleAdapter(ProviderAdapter):
 
         system_prompt = IDENTITY_INSTRUCTION
         if with_image:
-            system_prompt = f"{IDENTITY_INSTRUCTION} {VISION_INSTRUCTION}"
+            # لقطة الكاميرا غير الصور المرفقة: لكل منهما وصفه الصادق.
+            camera, attached = image_sources(messages)
+            if camera:
+                system_prompt += f" {VISION_INSTRUCTION}"
+            if attached:
+                system_prompt += f" {ATTACHED_IMAGE_INSTRUCTION}"
 
         api_messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt}
@@ -112,6 +119,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             )
 
         payload, image_ignored = self._build_payload(messages)
+        sent_images = has_image(messages) and not image_ignored
         if not payload["model"]:
             raise ProviderError(f"{self.name}: no model is configured")
 
@@ -138,8 +146,9 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                     return json.loads(response.read().decode("utf-8"))
             except HTTPError as exc:
                 body = exc.read().decode("utf-8", errors="replace")
-                print(f"{label} API error: HTTP {exc.code}: {body[:2000]}",
-                      flush=True)
+                print(f"{label} API error: HTTP {exc.code}"
+                      f"{' (request carried images)' if sent_images else ''}"
+                      f": {body[:2000]}", flush=True)
                 error = ProviderError(
                     f"{label} API returned HTTP {exc.code}: {body[:2000]}"
                 )
@@ -160,5 +169,12 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             raise error
 
         reply = choices[0].get("message", {}).get("content") or ""
-        extra = {"image_ignored": True} if image_ignored else {}
+        extra: dict[str, Any] = {}
+        if image_ignored:
+            extra["image_ignored"] = True
+            print(f"{label}: images dropped, model "
+                  f"{payload['model']!r} has no vision support", flush=True)
+        elif sent_images:
+            # النموذج الذي استلم الصور فعلاً (قد يختلف عن النموذج المختار).
+            extra["vision_model_used"] = payload["model"]
         return self.result(reply or FALLBACK_REPLY, **extra)
