@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 /// حدود المرفقات في التطبيق؛ تطابق حدود الخادم (backend/app/attachments.py).
 abstract final class ChatAttachmentLimits {
   static const int maxFiles = 5;
-  static const int maxFileBytes = 8 * 1024 * 1024;
-  static const int maxTotalBytes = 16 * 1024 * 1024;
+  static const int maxFileBytes = 100 * 1024 * 1024;
+  static const int maxTotalBytes = 100 * 1024 * 1024;
 }
 
 enum AttachmentKind { image, video, pdf, document, archive, other }
