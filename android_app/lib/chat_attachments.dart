@@ -43,12 +43,14 @@ class PendingAttachment {
   const PendingAttachment({
     required this.name,
     required this.path,
+    this.bytes,
     required this.size,
     required this.kind,
   });
 
   final String name;
   final String path;
+  final List<int>? bytes;
   final int size;
   final AttachmentKind kind;
 
@@ -90,8 +92,9 @@ class PendingAttachment {
 
   /// المحتوى base64 للإرسال. يرمي إن تعذّرت القراءة (ملف حُذف مثلاً).
   Future<String> readBase64() async {
-    final bytes = await File(path).readAsBytes();
-    return base64Encode(bytes);
+    final data = bytes ?? await File(path).readAsBytes();
+    if (data.isEmpty) throw StateError('الملف فارغ أو تعذّرت قراءته');
+    return base64Encode(data);
   }
 }
 
@@ -115,17 +118,18 @@ Future<AttachmentPickResult> pickAttachments(
   switch (source) {
     case AttachmentSource.image:
       picked = await FilePicker.platform
-          .pickFiles(type: FileType.image, allowMultiple: true);
+          .pickFiles(type: FileType.image, allowMultiple: true, withData: true);
       break;
     case AttachmentSource.video:
       picked = await FilePicker.platform
-          .pickFiles(type: FileType.video, allowMultiple: true);
+          .pickFiles(type: FileType.video, allowMultiple: true, withData: true);
       break;
     case AttachmentSource.pdf:
       picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['pdf'],
         allowMultiple: true,
+        withData: true,
       );
       break;
     case AttachmentSource.document:
@@ -133,6 +137,7 @@ Future<AttachmentPickResult> pickAttachments(
         type: FileType.custom,
         allowedExtensions: _docExts.toList(),
         allowMultiple: true,
+        withData: true,
       );
       break;
     case AttachmentSource.archive:
@@ -140,11 +145,12 @@ Future<AttachmentPickResult> pickAttachments(
         type: FileType.custom,
         allowedExtensions: const ['zip'],
         allowMultiple: true,
+        withData: true,
       );
       break;
     case AttachmentSource.any:
       picked = await FilePicker.platform
-          .pickFiles(type: FileType.any, allowMultiple: true);
+          .pickFiles(type: FileType.any, allowMultiple: true, withData: true);
       break;
   }
 
@@ -156,20 +162,21 @@ Future<AttachmentPickResult> pickAttachments(
   var count = current.length;
 
   for (final file in picked.files) {
-    final path = file.path;
-    if (path == null || path.isEmpty) {
+    final path = file.path ?? '';
+    final bytes = file.bytes;
+    if ((path.isEmpty && (bytes == null || bytes.isEmpty))) {
       rejected.add('«${file.name}»: تعذّر الوصول إلى الملف');
       continue;
     }
-    if (current.any((a) => a.path == path) ||
-        accepted.any((a) => a.path == path)) {
+    if ((path.isNotEmpty && current.any((a) => a.path == path)) ||
+        (path.isNotEmpty && accepted.any((a) => a.path == path))) {
       continue;
     }
     if (count >= ChatAttachmentLimits.maxFiles) {
       rejected.add('الحدّ الأقصى ${ChatAttachmentLimits.maxFiles} مرفقات');
       break;
     }
-    final size = file.size;
+    final size = bytes?.length ?? file.size;
     if (size <= 0) {
       rejected.add('«${file.name}»: الملف فارغ');
       continue;

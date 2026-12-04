@@ -1376,6 +1376,8 @@ class IdriciAttachmentChipData {
     required this.detail,
     required this.icon,
     required this.onRemove,
+    this.uploadProgress,
+    this.uploadComplete = false,
   });
 
   final String name;
@@ -1386,6 +1388,8 @@ class IdriciAttachmentChipData {
 
   /// null أثناء الرفع (لا إزالة أثناء الإرسال).
   final VoidCallback? onRemove;
+  final double? uploadProgress;
+  final bool uploadComplete;
 }
 
 /// شريط المرفقات المختارة فوق شريط الكتابة: اسم ونوع وحجم وزر إزالة، مع حالة
@@ -1430,7 +1434,21 @@ class IdriciAttachmentStrip extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(item.icon, size: 20, color: IdriciColors.accentDeep),
+                      if (item.uploadProgress != null)
+                        SizedBox(width: 28, height: 28, child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            CircularProgressIndicator(value: item.uploadProgress,
+                              strokeWidth: 2.5, color: IdriciColors.accent),
+                            Text('${(item.uploadProgress! * 100).round()}%',
+                              style: const TextStyle(fontSize: 7,
+                                color: IdriciColors.text, fontWeight: FontWeight.w700)),
+                          ],
+                        ))
+                      else if (item.uploadComplete)
+                        const Icon(Icons.check_circle, size: 22, color: Colors.green)
+                      else
+                        Icon(item.icon, size: 20, color: IdriciColors.accentDeep),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Column(

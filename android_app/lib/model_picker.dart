@@ -85,7 +85,26 @@ Future<ChatModelOption?> showModelMenu(
     box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
   );
 
-  final items = <PopupMenuEntry<ChatModelOption>>[];
+  final items = <PopupMenuEntry<ChatModelOption>>[
+    const PopupMenuItem<ChatModelOption>(
+      enabled: false, height: 30,
+      child: Text('التشغيل المحلي', style: TextStyle(
+        color: IdriciColors.accentDeep, fontSize: IdriciType.label,
+        fontWeight: FontWeight.w700)),
+    ),
+    PopupMenuItem<ChatModelOption>(
+      value: const ChatModelOption(
+        provider: 'idrici_local', model: 'idrici-lm',
+        group: 'Idrici LM (محلي)', available: true, reason: '', isDefault: false),
+      height: 48,
+      child: Row(children: [
+        const Expanded(child: Text('Idrici LM', style: TextStyle(
+          color: IdriciColors.text, fontSize: IdriciType.body))),
+        if (selected?.provider == 'idrici_local')
+          const Icon(Icons.check_rounded, color: IdriciColors.accent, size: 20),
+      ]),
+    ),
+  ];
   String? lastGroup;
 
   for (final option in catalog.models) {

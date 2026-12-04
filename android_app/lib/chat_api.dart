@@ -356,6 +356,7 @@ class ChatApi {
     Uri uri, {
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 90),
+    void Function(double progress)? onUploadProgress,
   }) async {
     late http.Response response;
 
@@ -367,13 +368,33 @@ class ChatApi {
               .timeout(timeout);
           break;
         case 'POST':
-          response = await http
-              .post(
-                uri,
-                headers: _headers,
-                body: jsonEncode(body ?? {}),
-              )
-              .timeout(timeout);
+          if (onUploadProgress == null) {
+            response = await http.post(uri, headers: _headers,
+                body: jsonEncode(body ?? {})).timeout(timeout);
+          } else {
+            final bytes = utf8.encode(jsonEncode(body ?? {}));
+            final request = http.StreamedRequest('POST', uri)
+              ..headers.addAll(_headers)
+              ..contentLength = bytes.length;
+            final client = http.Client();
+            try {
+              const chunkSize = 32 * 1024;
+              var sent = 0;
+              final pendingResponse = client.send(request).timeout(timeout);
+              onUploadProgress(0);
+              for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+                final end = (offset + chunkSize < bytes.length)
+                    ? offset + chunkSize : bytes.length;
+                request.sink.add(bytes.sublist(offset, end));
+                sent = end;
+                onUploadProgress(bytes.isEmpty ? 1 : sent / bytes.length);
+              }
+              await request.sink.close();
+              response = await http.Response.fromStream(await pendingResponse);
+            } finally {
+              client.close();
+            }
+          }
           break;
         case 'PUT':
           response = await http
@@ -751,6 +772,7 @@ class ChatApi {
     List<Map<String, String>>? attachments,
     // ملاحظات الخادم عمّا لم يُقرأ من المرفقات (وتجاهل الصور).
     void Function(List<String> notes)? onNotes,
+    void Function(double progress)? onUploadProgress,
   }) async {
     // C5: رسائل الخطأ والرسائل المعلّقة (لم تصل الخادم) لا تدخل السجل.
     final real =
@@ -798,6 +820,7 @@ class ChatApi {
       Uri.parse(_url),
       body: body,
       timeout: Duration(seconds: hasFiles ? 240 : 90),
+      onUploadProgress: hasFiles ? onUploadProgress : null,
     );
 
     if (onNotes != null) {

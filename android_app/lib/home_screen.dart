@@ -182,6 +182,7 @@ class _HomeScreenState extends State<HomeScreen>
   ModelSelection? _modelSelection;
   final List<PendingAttachment> _attachments = [];
   bool _uploadingAttachments = false;
+  double _attachmentUploadProgress = 0;
   final ScrollController _scroll = ScrollController();
   final List<ChatMessage> _messages = [];
 
@@ -880,7 +881,7 @@ class _HomeScreenState extends State<HomeScreen>
       setState(() => _modelCatalog = catalog);
 
       final sel = _modelSelection;
-      if (sel != null) {
+      if (sel != null && sel.provider != 'idrici_local') {
         final found = catalog.find(sel.provider, sel.model);
         if (found == null || !found.available) {
           // لا نرسل نموذجاً لم يعد صالحاً، ونُعلم المستخدم بدل التبديل الصامت.
@@ -902,9 +903,13 @@ class _HomeScreenState extends State<HomeScreen>
 
   /// النموذج المعروض كمختار: اختيار المستخدم، وإلا الافتراضي من الخادم (Groq).
   ChatModelOption? get _selectedModelOption {
+    final sel = _modelSelection;
+    if (sel?.provider == 'idrici_local') {
+      return const ChatModelOption(provider: 'idrici_local', model: 'idrici-lm',
+        group: 'Idrici LM (محلي)', available: true, reason: '', isDefault: false);
+    }
     final catalog = _modelCatalog;
     if (catalog == null) return null;
-    final sel = _modelSelection;
     if (sel != null) return catalog.find(sel.provider, sel.model);
     return catalog.defaultOption;
   }
@@ -912,17 +917,14 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _openModelMenu(BuildContext buttonContext) async {
     var catalog = _modelCatalog;
     if (catalog == null) {
-      catalog = await _refreshModelCatalog();
-      if (catalog == null || !buttonContext.mounted) return;
+      catalog = await _refreshModelCatalog() ??
+          const ChatModelCatalog(models: []);
+      if (!buttonContext.mounted) return;
     } else {
       // يظهر المزود المضاف حديثاً في الفتحة التالية دون انتظار الشبكة الآن.
       unawaited(_refreshModelCatalog(notify: false));
     }
 
-    if (catalog.models.isEmpty) {
-      _showSnack('لا توجد نماذج مُعدّة في الخادم بعد.');
-      return;
-    }
 
     final picked = await showModelMenu(
       buttonContext,
@@ -1009,6 +1011,9 @@ class _HomeScreenState extends State<HomeScreen>
             onRemove: _uploadingAttachments
                 ? null
                 : () => setState(() => _attachments.remove(a)),
+            uploadProgress: _uploadingAttachments && a.kind == AttachmentKind.archive && _attachmentUploadProgress < 1
+                ? _attachmentUploadProgress : null,
+            uploadComplete: a.kind == AttachmentKind.archive && _attachmentUploadProgress >= 1,
           ),
       ],
       uploadLabel: _uploadingAttachments
@@ -1290,7 +1295,7 @@ class _HomeScreenState extends State<HomeScreen>
       // المرفقات تُقرأ هنا؛ فشل القراءة يُبقي النص والمرفقات كما هي.
       List<Map<String, String>>? payloadFiles;
       if (hasFiles) {
-        setState(() => _uploadingAttachments = true);
+        setState(() { _uploadingAttachments = true; _attachmentUploadProgress = 0; });
         payloadFiles = [
           for (final a in attachments)
             {'name': a.name, 'data': await a.readBase64()},
@@ -1340,6 +1345,7 @@ class _HomeScreenState extends State<HomeScreen>
       final brainResponse = await _unifiedBrain.handle(
         BrainRequest(
           prompt: text,
+          forceLocalOnly: modelChoice?.provider == 'idrici_local',
           useLocalContext: true,
           shareContextWithRemote: false,
           preparedContext: brain,
@@ -1355,7 +1361,7 @@ class _HomeScreenState extends State<HomeScreen>
         localFallbackWhen: (e) =>
             !hasFiles &&
             (ChatApi.isServerUnreachable(e) || e is TimeoutException),
-        remoteResponder: (envelope) async {
+        remoteResponder: modelChoice?.provider == 'idrici_local' ? null : (envelope) async {
           try {
             final attempt = _api.send(
               text,
@@ -1370,6 +1376,7 @@ class _HomeScreenState extends State<HomeScreen>
               model: modelChoice?.model,
               attachments: payloadFiles,
               onNotes: noteLines.addAll,
+              onUploadProgress: (p) { if (mounted) setState(() => _attachmentUploadProgress = p.clamp(0.0, 1.0).toDouble()); },
             );
             return await (serverProbablyDown && !hasFiles
                 ? attempt.timeout(const Duration(seconds: 20))
@@ -1398,6 +1405,7 @@ class _HomeScreenState extends State<HomeScreen>
               model: modelChoice?.model,
               attachments: payloadFiles,
               onNotes: noteLines.addAll,
+              onUploadProgress: (p) { if (mounted) setState(() => _attachmentUploadProgress = p.clamp(0.0, 1.0).toDouble()); },
             );
           }
         },
@@ -1411,6 +1419,7 @@ class _HomeScreenState extends State<HomeScreen>
         setState(() {
           _attachments.removeWhere(attachments.contains);
           _uploadingAttachments = false;
+          _attachmentUploadProgress = 1;
         });
         if (noteLines.isNotEmpty) {
           _showLongSnack(noteLines.take(4).join('\n'));
