@@ -117,6 +117,44 @@ def model_vision(cfg, adapter: ProviderAdapter, model: str) -> tuple[bool, str]:
     return False, ""
 
 
+def _entries_for(cfg, adapter: ProviderAdapter, fetcher) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    configured = adapter.is_configured()
+    if not cfg.enabled:
+        reason = "disabled"
+    elif not configured:
+        reason = "not_configured"
+    else:
+        reason = ""
+    available = not reason
+    # النماذج لا تُجلب من الشبكة إلا لمزود جاهز.
+    models = (_models_for(cfg, adapter, fetcher) if available
+              else ([adapter.effective_model()]
+                    if adapter.effective_model() else []))
+    for model in models:
+        try:
+            vision, vision_via = model_vision(cfg, adapter, model)
+        except Exception:  # noqa: BLE001 — غير معروف = بلا رؤية، لا انهيار
+            vision, vision_via = False, ""
+        out.append({
+            "provider": cfg.name,
+            "model": model,
+            "label": model,
+            "group": adapter.label,
+            "kind": cfg.kind,
+            "available": available,
+            "reason": reason,
+            # دعم تحليل الصور (Vision) فقط؛ ليس إنشاء صور ولا دليلاً عليه.
+            "vision": vision,
+            "vision_via": vision_via,
+            "is_default": bool(
+                cfg.is_default and model == adapter.effective_model()),
+            # نموذج المزود المضبوط يسبق ما اكتُشف من نماذجه الأخرى.
+            "is_primary": model == adapter.effective_model(),
+        })
+    return out
+
+
 def build_catalog(registry: ProviderRegistry, *,
                   fetcher: Callable[[ProviderAdapter], list[str]] | None = None
                   ) -> list[dict[str, Any]]:
@@ -124,36 +162,12 @@ def build_catalog(registry: ProviderRegistry, *,
     for cfg, adapter in registry.adapters():
         if adapter is None:
             continue
-        configured = adapter.is_configured()
-        if not cfg.enabled:
-            reason = "disabled"
-        elif not configured:
-            reason = "not_configured"
-        else:
-            reason = ""
-        available = not reason
-        # النماذج لا تُجلب من الشبكة إلا لمزود جاهز.
-        models = (_models_for(cfg, adapter, fetcher) if available
-                  else ([adapter.effective_model()]
-                        if adapter.effective_model() else []))
-        for model in models:
-            vision, vision_via = model_vision(cfg, adapter, model)
-            out.append({
-                "provider": cfg.name,
-                "model": model,
-                "label": model,
-                "group": adapter.label,
-                "kind": cfg.kind,
-                "available": available,
-                "reason": reason,
-                # دعم تحليل الصور (Vision) فقط؛ ليس إنشاء صور ولا دليلاً عليه.
-                "vision": vision,
-                "vision_via": vision_via,
-                "is_default": bool(
-                    cfg.is_default and model == adapter.effective_model()),
-                # نموذج المزود المضبوط يسبق ما اكتُشف من نماذجه الأخرى.
-                "is_primary": model == adapter.effective_model(),
-            })
+        # عطب في مزود واحد لا يُسقط القائمة كلها (كان يظهر للمستخدم 500).
+        try:
+            out.extend(_entries_for(cfg, adapter, fetcher))
+        except Exception as exc:  # noqa: BLE001
+            print(f"MODEL CATALOG ERROR: provider={getattr(cfg, 'name', '?')}"
+                  f": {type(exc).__name__}: {exc}", flush=True)
     out.sort(key=lambda e: (_KIND_ORDER.get(e["kind"], 3), e["provider"],
                             not e["is_primary"], e["model"]))
     return out
