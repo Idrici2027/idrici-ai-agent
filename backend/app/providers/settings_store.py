@@ -34,6 +34,10 @@ def ensure_tables(conn: sqlite3.Connection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_settings_default "
         "ON provider_settings(is_default) WHERE is_default = 1"
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS provider_registry_meta ("
+        "key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+    )
 
 
 _COLUMNS = ("name, kind, label, enabled, is_default, model, vision_model, "
@@ -76,6 +80,22 @@ class ProviderSettings:
 
     def count(self) -> int:
         return self._query("SELECT COUNT(*) AS n FROM provider_settings")[0]["n"]
+
+    def get_meta(self, key: str) -> str | None:
+        rows = self._query(
+            "SELECT value FROM provider_registry_meta WHERE key = ?", key)
+        return str(rows[0]["value"]) if rows else None
+
+    def set_meta_once(self, key: str, value: str) -> bool:
+        conn = self.store._conn()
+        try:
+            with conn:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO provider_registry_meta (key, value) "
+                    "VALUES (?, ?)", (key, value))
+                return cur.rowcount == 1
+        finally:
+            conn.close()
 
     def list_all(self) -> list[ProviderConfig]:
         rows = self._query(

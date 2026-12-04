@@ -165,16 +165,39 @@ class ProviderRegistry:
 
     # ------------------------------------------------------------ زرع أولي
     def ensure_seeded(self) -> None:
-        """يزرع الافتراضيين مرة واحدة على جدول فارغ ولا يعيد ما حُذف."""
-        if self.settings.count():
+        """يزرع الافتراضيين، ويرحّل قواعد البيانات القديمة مرة واحدة.
+
+        يزرع التثبيت الجديد Groq وGemini وFortyTwo. أما القواعد القديمة
+        فتُرحَّل مرة واحدة لإظهار المزودين الناقصين وتفعيل Gemini.
+        المفتاح غير الموجود يظل سبباً واضحاً لعدم إتاحة الاختيار.
+        """
+        count = self.settings.count()
+        if not count:
+            self.settings.insert(
+                ProviderConfig(name="groq", kind="groq", label="Groq",
+                               enabled=True),
+                make_default=True, only_if_empty=True)
+            self.settings.insert(
+                ProviderConfig(name="gemini", kind="gemini",
+                               label="Google Gemini", enabled=True))
+            self.settings.insert(
+                ProviderConfig(name="fortytwo", kind="fortytwo",
+                               label="FortyTwo", enabled=True))
+            # لا يُسمح بالاختيار إلا إذا كان مفتاح المزود موجوداً فعلاً.
+            self.settings.set_meta_once("builtin_providers_v2", "1")
             return
-        self.settings.insert(
-            ProviderConfig(name="groq", kind="groq", label="Groq",
-                           enabled=True),
-            make_default=True, only_if_empty=True)
-        self.settings.insert(
-            ProviderConfig(name="gemini", kind="gemini",
-                           label="Google Gemini", enabled=False))
+
+        # ترحيل لمرة واحدة لقواعد البيانات التي سبق أن أُنشئت قبل تسجيل FortyTwo.
+        # لا يعيد إنشاء مزود حذفه المستخدم بعد إتمام الترحيل.
+        migration = "builtin_providers_v2"
+        if self.settings.get_meta(migration) is None:
+            if self.settings.get("gemini") is not None:
+                self.settings.update("gemini", {"enabled": True})
+            if self.settings.get("fortytwo") is None:
+                self.settings.insert(
+                    ProviderConfig(name="fortytwo", kind="fortytwo",
+                                   label="FortyTwo", enabled=True))
+            self.settings.set_meta_once(migration, "1")
 
     # ------------------------------------------------------------ بناء
     @staticmethod
