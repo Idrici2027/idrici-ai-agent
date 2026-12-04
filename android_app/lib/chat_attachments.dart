@@ -299,7 +299,6 @@ Future<AttachmentPickResult> pickAttachments(
         type: FileType.image,
         allowMultiple: true,
         withData: true,
-        withReadStream: true,
       );
       break;
     case AttachmentSource.video:
@@ -312,7 +311,6 @@ Future<AttachmentPickResult> pickAttachments(
         allowedExtensions: const ['pdf'],
         allowMultiple: true,
         withData: false,
-        withReadStream: true,
       );
       break;
     case AttachmentSource.document:
@@ -321,7 +319,6 @@ Future<AttachmentPickResult> pickAttachments(
         allowedExtensions: _docExts.toList(),
         allowMultiple: true,
         withData: false,
-        withReadStream: true,
       );
       break;
     case AttachmentSource.archive:
@@ -330,7 +327,6 @@ Future<AttachmentPickResult> pickAttachments(
         allowedExtensions: const ['zip'],
         allowMultiple: true,
         withData: false,
-        withReadStream: true,
       );
       break;
     case AttachmentSource.any:
@@ -338,7 +334,6 @@ Future<AttachmentPickResult> pickAttachments(
         type: FileType.any,
         allowMultiple: true,
         withData: false,
-        withReadStream: true,
       );
       break;
   }

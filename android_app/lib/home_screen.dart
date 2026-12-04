@@ -1014,13 +1014,21 @@ class _HomeScreenState extends State<HomeScreen>
       if (!mounted) return;
       if (result.accepted.isNotEmpty) {
         setState(() => _attachments.addAll(result.accepted));
-        if (result.accepted.any((a) => a.isImage)) _warnIfNoVision();
+        if (_modelSelection?.provider == 'idrici_local') {
+          _showLongSnack('أُضيف المرفق، لكن Idrici LM المحلي لا يقرأ '
+              'المرفقات؛ اختر نموذج خادم قبل الإرسال.');
+        } else if (result.accepted.any((a) => a.isImage)) {
+          _warnIfNoVision();
+        }
       }
       if (result.rejected.isNotEmpty) {
-        _showSnack(result.rejected.take(3).join('\n'));
+        _showLongSnack(result.rejected.take(3).join('\n'));
+      } else if (result.accepted.isEmpty) {
+        AttachmentLog.add('pick', 'لم يُضَف شيء (تكرار أو اختيار فارغ)');
       }
     } catch (e) {
-      _showSnack('تعذّر فتح منتقي الملفات: $e');
+      AttachmentLog.add('pick', 'استثناء المنتقي: ${e.runtimeType}: $e');
+      _showLongSnack('تعذّر اختيار الملف: $e');
     }
   }
 
@@ -1278,7 +1286,8 @@ class _HomeScreenState extends State<HomeScreen>
       return;
     }
     if (files.isNotEmpty && _modelSelection?.provider == 'idrici_local') {
-      _showLongSnack('Idrici LM المحلي لا يقرأ المرفقات؛ اختر نموذج خادم.');
+      _showLongSnack('Idrici LM المحلي لا يقرأ المرفقات. اختر نموذج خادم '
+          'من زر النماذج ثم أعد الإرسال؛ مرفقاتك محفوظة.');
       return;
     }
 
