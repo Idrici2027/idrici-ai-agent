@@ -95,24 +95,45 @@ class Base(unittest.TestCase):
 
 
 class SeedingTests(Base):
-    def test_groq_is_default_and_gemini_optional(self):
+    def test_builtin_providers_are_listed_and_groq_is_default(self):
         self.assertEqual(self.reg.default_name(), "groq")
         by = {p["name"]: p for p in self.reg.list()}
         self.assertTrue(by["groq"]["enabled"])
         self.assertTrue(by["groq"]["is_default"])
-        self.assertFalse(by["gemini"]["enabled"])
+        self.assertTrue(by["gemini"]["enabled"])
         self.assertFalse(by["gemini"]["is_default"])
-        self.assertEqual(set(by), {"groq", "gemini"})
+        self.assertTrue(by["fortytwo"]["enabled"])
+        self.assertFalse(by["fortytwo"]["is_default"])
+        self.assertEqual(set(by), {"groq", "gemini", "fortytwo"})
 
     def test_seed_is_idempotent(self):
         self.reg.ensure_seeded()
         self.reg.ensure_seeded()
-        self.assertEqual(len(self.reg.list()), 2)
+        self.assertEqual(len(self.reg.list()), 3)
 
     def test_removed_provider_is_not_reseeded(self):
         self.reg.remove("gemini")
         again = ProviderRegistry(MemoryStore(self.path))
-        self.assertEqual([p["name"] for p in again.list()], ["groq"])
+        self.assertEqual(
+            {p["name"] for p in again.list()}, {"groq", "fortytwo"})
+
+    def test_existing_database_gets_fortytwo_and_enables_gemini_once(self):
+        # محاكاة قاعدة قديمة فيها Groq وGemini فقط، بلا علامة الترحيل الجديدة.
+        self.reg.settings.insert(
+            ProviderConfig(name="groq", kind="groq", label="Groq",
+                           enabled=True), make_default=True)
+        self.reg.settings.insert(
+            ProviderConfig(name="gemini", kind="gemini",
+                           label="Google Gemini", enabled=False))
+
+        by = {p["name"]: p for p in self.reg.list()}
+        self.assertTrue(by["gemini"]["enabled"])
+        self.assertIn("fortytwo", by)
+        self.assertTrue(by["fortytwo"]["enabled"])
+
+        # حذف FortyTwo بعد الترحيل لا يعيده في كل تشغيل.
+        self.reg.remove("fortytwo")
+        self.assertNotIn("fortytwo", {p["name"] for p in self.reg.list()})
 
     def test_table_created_by_store_init(self):
         conn = sqlite3.connect(self.path)
@@ -244,6 +265,7 @@ class ManageTests(Base):
                           if p["is_default"]], ["acme"])
 
     def test_disabled_cannot_become_default(self):
+        self.reg.update("gemini", {"enabled": False})
         with self.assertRaises(ProviderConflict):
             self.reg.set_default("gemini")
         with self.assertRaises(ProviderNotFound):
@@ -297,7 +319,7 @@ class ResolveTests(Base):
         self.assertEqual(out["provider"], "mock")
         self.assertEqual(out["tool_calls"], [])
 
-    def test_env_override_gemini_works_even_though_seeded_disabled(self):
+    def test_env_override_gemini_works_when_seeded_enabled(self):
         os.environ["IDRICI_PROVIDER"] = "gemini"
         self.assertIsInstance(self.reg.resolve(), GeminiAdapter)
 
@@ -313,6 +335,7 @@ class ResolveTests(Base):
     def test_explicit_name_and_disabled(self):
         self.add_acme()
         self.assertEqual(self.reg.resolve("acme").name, "acme")
+        self.reg.update("gemini", {"enabled": False})
         with self.assertRaises(ProviderDisabled):
             self.reg.resolve("gemini")
         with self.assertRaises(ProviderNotFound):

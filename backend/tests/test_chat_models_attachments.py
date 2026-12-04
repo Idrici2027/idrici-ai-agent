@@ -40,7 +40,7 @@ class CatalogTests(unittest.TestCase):
 
     def _ft(self):
         os.environ["FORTYTWO_API_KEY"] = "k2"
-        self.reg.register("fortytwo", "fortytwo")
+        self.reg.update("fortytwo", {"enabled": True})
 
     def test_groq_default_first(self):
         models = cat.build_catalog(self.reg)
@@ -61,10 +61,9 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(all(m["available"] for m in models))
 
     def test_unconfigured_or_disabled_not_selectable(self):
-        self.reg.register("fortytwo", "fortytwo")  # بلا مفتاح
         m = {x["provider"]: x for x in cat.build_catalog(self.reg)}
         self.assertEqual(m["fortytwo"]["reason"], "not_configured")
-        self.assertEqual(m["gemini"]["reason"], "disabled")
+        self.assertEqual(m["gemini"]["reason"], "not_configured")
         with self.assertRaises(cat.ModelSelectionError):
             cat.resolve_target(self.reg, "fortytwo", "fortytwo-preview")
         with self.assertRaises(cat.ModelSelectionError):
@@ -116,6 +115,10 @@ def run(name, data):
 
 
 class AttachmentTests(unittest.TestCase):
+    def test_upload_limits_are_100_mib(self):
+        self.assertEqual(att.MAX_FILE_BYTES, 100 * 1024 * 1024)
+        self.assertEqual(att.MAX_TOTAL_BYTES, 100 * 1024 * 1024)
+
     def test_text(self):
         r = run("a.txt", "مرحبا hello".encode())
         self.assertIn("مرحبا hello", r.text)
