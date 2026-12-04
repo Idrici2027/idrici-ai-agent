@@ -1014,6 +1014,7 @@ class _HomeScreenState extends State<HomeScreen>
       if (!mounted) return;
       if (result.accepted.isNotEmpty) {
         setState(() => _attachments.addAll(result.accepted));
+        _showSnack('أُضيف ${result.accepted.length} مرفق؛ اضغط إرسال.');
         if (_modelSelection?.provider == 'idrici_local') {
           _showLongSnack('أُضيف المرفق، لكن Idrici LM المحلي لا يقرأ '
               'المرفقات؛ اختر نموذج خادم قبل الإرسال.');

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 /// حدود المرفقات في التطبيق؛ تطابق حدود الخادم (backend/app/attachments.py).
 abstract final class ChatAttachmentLimits {
@@ -290,16 +291,38 @@ Future<AttachmentPickResult> pickAttachments(
   AttachmentSource source,
   List<PendingAttachment> current,
 ) async {
+  List<PlatformFile>? files;
   FilePickerResult? picked;
 
   switch (source) {
     case AttachmentSource.image:
-      // الصور: bytes + تدفّق احتياطي، فلا تضيع الصورة إن لم يعد Android مساراً.
-      picked = await FilePicker.platform.pickFiles(
-        type: FileType.image,
-        allowMultiple: true,
-        withData: true,
-      );
+      // منتقي الصور الأصلي أولاً: يعيد ملفات مقروءة فعلاً. إن فشل نعود إلى
+      // file_picker بدل أن يضيع الاختيار.
+      var usedFallback = false;
+      try {
+        final xfiles = await ImagePicker().pickMultiImage();
+        final list = <PlatformFile>[];
+        for (final x in xfiles) {
+          final data = await x.readAsBytes();
+          list.add(PlatformFile(
+            name: x.name.isEmpty ? 'image' : x.name,
+            size: data.length,
+            path: x.path,
+            bytes: data,
+          ));
+        }
+        files = list;
+      } catch (e) {
+        AttachmentLog.add('pick', 'image_picker فشل (${e.runtimeType}): $e');
+        usedFallback = true;
+      }
+      if (usedFallback) {
+        picked = await FilePicker.platform.pickFiles(
+          type: FileType.image,
+          allowMultiple: true,
+          withData: true,
+        );
+      }
       break;
     case AttachmentSource.video:
       picked = await FilePicker.platform
@@ -338,7 +361,11 @@ Future<AttachmentPickResult> pickAttachments(
       break;
   }
 
-  if (picked == null) return const AttachmentPickResult([], []);
+  files ??= picked?.files;
+  if (files == null || files.isEmpty) {
+    return const AttachmentPickResult([], []);
+  }
+  AttachmentLog.add('pick', 'اختير ${files.length} ملف/ملفات');
 
   final accepted = <PendingAttachment>[];
   final rejected = <String>[];
@@ -346,7 +373,7 @@ Future<AttachmentPickResult> pickAttachments(
   var count = current.length;
   var images = current.where((a) => a.isImage).length;
 
-  for (final file in picked.files) {
+  for (final file in files) {
     final path = file.path ?? '';
 
     // ما اختير سابقاً (بالمسار، أو بالاسم والحجم إن لم يوجد مسار).
