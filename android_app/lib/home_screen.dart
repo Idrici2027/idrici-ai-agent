@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'avatar_view.dart';
 import 'idrici_design.dart';
 import 'chat_attachments.dart';
+import 'chat_image_store.dart';
 import 'model_picker.dart';
 import 'idrici_icons.dart';
 import 'brain/brain_deletion_requests.dart';
@@ -938,6 +939,7 @@ class _HomeScreenState extends State<HomeScreen>
     if (!await _modelStore.write(selection)) {
       _showSnack('تعذّر حفظ الاختيار على الجهاز؛ سيبقى طوال هذه الجلسة فقط.');
     }
+    if (mounted && _attachments.any((a) => a.isImage)) _warnIfNoVision();
   }
 
   Widget _attachSheetTile(
@@ -951,6 +953,29 @@ class _HomeScreenState extends State<HomeScreen>
       title: Text(label),
       onTap: () => Navigator.of(sheetContext).pop(source),
     );
+  }
+
+  /// هل يحلّل النموذج المختار الصور؟ null = غير معروف (لا نمنع، والخادم يتحقق).
+  bool? get _selectedModelSeesImages {
+    final o = _selectedModelOption;
+    if (o == null) return null;
+    if (o.provider == 'idrici_local') return false;
+    return o.vision;
+  }
+
+  String _noVisionMessage() {
+    final o = _selectedModelOption;
+    if (o?.provider == 'idrici_local') {
+      return 'نموذج Idrici LM المحلي لا يقرأ المرفقات ولا يحلل الصور. '
+          'اختر نموذج خادم يدعم الصور (الرؤية) لإرسالها.';
+    }
+    return 'النموذج «${o?.model ?? 'المختار'}» لا يدعم تحليل الصور، '
+        'ولن تُرسل إليه. اختر نموذجاً يدعم الرؤية من قائمة النماذج '
+        'أو أزل الصور.';
+  }
+
+  void _warnIfNoVision() {
+    if (_selectedModelSeesImages == false) _showLongSnack(_noVisionMessage());
   }
 
   Future<void> _openAttachMenu() async {
@@ -989,6 +1014,7 @@ class _HomeScreenState extends State<HomeScreen>
       if (!mounted) return;
       if (result.accepted.isNotEmpty) {
         setState(() => _attachments.addAll(result.accepted));
+        if (result.accepted.any((a) => a.isImage)) _warnIfNoVision();
       }
       if (result.rejected.isNotEmpty) {
         _showSnack(result.rejected.take(3).join('\n'));
@@ -1008,6 +1034,7 @@ class _HomeScreenState extends State<HomeScreen>
             name: a.name,
             detail: a.detail,
             icon: a.icon,
+            thumbnail: a.isImage ? a.imageBytes : null,
             onRemove: _uploadingAttachments
                 ? null
                 : () => setState(() => _attachments.remove(a)),
@@ -1245,6 +1272,16 @@ class _HomeScreenState extends State<HomeScreen>
       return;
     }
 
+    // صور إلى نموذج لا يراها: تنبيه واضح قبل الإرسال، والمرفقات والنص باقيان.
+    if (files.any((a) => a.isImage) && _selectedModelSeesImages == false) {
+      _showLongSnack(_noVisionMessage());
+      return;
+    }
+    if (files.isNotEmpty && _modelSelection?.provider == 'idrici_local') {
+      _showLongSnack('Idrici LM المحلي لا يقرأ المرفقات؛ اختر نموذج خادم.');
+      return;
+    }
+
     // لا يخرج ملف من الهاتف دون موافقة صريحة؛ الرفض يُبقي النص والمرفقات.
     if (files.isNotEmpty && !await _confirmAttachmentUpload(files)) return;
     if (!mounted) return;
@@ -1285,6 +1322,9 @@ class _HomeScreenState extends State<HomeScreen>
     // المؤجلة (مرة واحدة لكل دور ولو تلاه خطأ لاحق).
     BrainContextTurn? brainTurn;
     var deferredNoted = false;
+    ChatMessage? sentMessage;
+    var delivered = false;
+    var bubbleImages = const <MessageImage>[];
 
     try {
       final image =
@@ -1310,17 +1350,19 @@ class _HomeScreenState extends State<HomeScreen>
 
       if (!mounted) return;
 
-      setState(() {
-        _messages.add(
-          ChatMessage(
-            'user',
-            hasFiles
-                ? '$text\n📎 ${attachments.map((a) => a.name).join('، ')}'
-                : text,
-            withImage: image != null,
-          ),
-        );
-      });
+      // معاينات حقيقية لصور المرفقات داخل فقاعة المستخدم (لا اسم ملف فقط).
+      if (hasFiles) bubbleImages = await ChatImageStore.previewsFor(attachments);
+      if (!mounted) return;
+      final otherNames =
+          attachments.where((a) => !a.isImage).map((a) => a.name).toList();
+      final userMessage = ChatMessage(
+        'user',
+        otherNames.isEmpty ? text : '$text\n📎 ${otherNames.join('، ')}',
+        withImage: image != null,
+        images: bubbleImages,
+      );
+      sentMessage = userMessage;
+      setState(() => _messages.add(userMessage));
 
       _setAgent(AgentState.thinking);
       _scrollToBottom();
@@ -1408,6 +1450,7 @@ class _HomeScreenState extends State<HomeScreen>
         },
       );
       final reply = brainResponse.text;
+      delivered = true;
 
       if (!mounted) return;
 
@@ -1429,6 +1472,10 @@ class _HomeScreenState extends State<HomeScreen>
       // كالمعتاد (recordTurn) وتصعد إلى الخادم لاحقاً بموافقة المستخدم عبر المزامنة.
       final answeredLocally = brainResponse.usedLocalFallback;
       _backup.recordTurn(conversationId, text, reply);
+      if (bubbleImages.isNotEmpty) {
+        // معاينات الصور تبقى على الهاتف لتظهر عند إعادة فتح المحادثة.
+        unawaited(ChatImageStore.save(conversationId, text, bubbleImages));
+      }
       if (!answeredLocally) {
         // C5B3: نجاح الاتصال بالخادم دليل على عودته: ارفع ما بقي معلّقاً.
         if (_backup.hasUnsyncedMessages) {
@@ -1477,10 +1524,15 @@ class _HomeScreenState extends State<HomeScreen>
       // وتستمر المحادثة محلياً بدل أن تتعطل؛ ويرفعها المزامنة عند عوده.
       if (hasFiles) {
         // فشل الرفع/المعالجة: لا يضيع النص ولا المرفقات، ويبقى النموذج المختار.
+        AttachmentLog.add('send', 'فشل الإرسال: ${e.runtimeType}');
         setState(() {
           _uploadingAttachments = false;
           // لا نعرض علامة نجاح خضراء إذا رفض الخادم الملف أو تعذّرت معالجته.
           _attachmentUploadProgress = 0;
+          // لم يصل شيء إلى النموذج: لا تبقى فقاعة بصورة «أُرسلت»؛ الصور والنص
+          // عادا إلى شريط الكتابة ليعيد المستخدم الإرسال دون تكرار.
+          final m = sentMessage;
+          if (!delivered && m != null) _messages.remove(m);
         });
         if (_input.text.trim().isEmpty && restoreText.isNotEmpty) {
           _input.text = restoreText;
@@ -1573,6 +1625,7 @@ class _HomeScreenState extends State<HomeScreen>
           old.role,
           old.text,
           withImage: old.withImage,
+          images: old.images,
           isPending: true,
         );
       }
@@ -1706,13 +1759,15 @@ class _HomeScreenState extends State<HomeScreen>
         unawaited(_syncWithServer());
       }
 
+      final shown = await ChatImageStore.decorate(
+          details.conversation.id, details.messages);
       if (!mounted) return;
 
       setState(() {
         _conversationId = details.conversation.id;
         _messages
           ..clear()
-          ..addAll(details.messages);
+          ..addAll(shown);
         _partial = '';
       });
 
@@ -1847,6 +1902,7 @@ class _HomeScreenState extends State<HomeScreen>
         if (!ChatApi.isConversationMissing(e)) rethrow;
       }
       _backup.remove(c.id);
+      unawaited(ChatImageStore.deleteConversation(c.id));
       if (!mounted) return;
 
       if (_conversationId == c.id) {
@@ -4814,6 +4870,7 @@ class _HomeScreenState extends State<HomeScreen>
           withImage: message.withImage,
           isLocal: message.isLocal,
           isPending: message.isPending,
+          images: message.images,
         );
       },
     );

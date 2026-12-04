@@ -1,8 +1,10 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import 'avatar_view.dart' show AgentState;
+import 'chat_attachments.dart' show MessageImage;
 import 'idrici_icons.dart';
 
 /// نظام التصميم البصري لتطبيق Idrici — هوية «أبيض وبرتقالي».
@@ -829,6 +831,7 @@ class IdriciMessage extends StatelessWidget {
     this.withImage = false,
     this.isLocal = false,
     this.isPending = false,
+    this.images = const <MessageImage>[],
   });
 
   final String text;
@@ -837,6 +840,9 @@ class IdriciMessage extends StatelessWidget {
   final bool withImage;
   final bool isLocal;
   final bool isPending;
+
+  /// معاينات صور رفعها المستخدم؛ تظهر داخل الفقاعة فوق النص.
+  final List<MessageImage> images;
 
   @override
   Widget build(BuildContext context) {
@@ -848,6 +854,7 @@ class IdriciMessage extends StatelessWidget {
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (images.isNotEmpty) _MessageImages(images: images),
         if (withImage)
           const _MetaRow(icon: IdriciIcons.camera, label: null),
         Directionality(
@@ -916,6 +923,122 @@ class IdriciMessage extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
         decoration: decoration,
         child: body,
+      ),
+    );
+  }
+}
+
+/// صور المستخدم المرفقة داخل فقاعته: صورة واحدة بحجم أكبر، وعدّة صور شبكة.
+/// الضغط على أي صورة يفتحها كبيرة. فشل فكّ الصورة يُظهر بديلاً صريحاً لا
+/// صورة وهمية.
+class _MessageImages extends StatelessWidget {
+  const _MessageImages({required this.images});
+
+  final List<MessageImage> images;
+
+  @override
+  Widget build(BuildContext context) {
+    final single = images.length == 1;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final image in images)
+            GestureDetector(
+              onTap: () => _showFullImage(context, image),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(IdriciRadius.md),
+                child: single
+                    ? ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: 240,
+                          maxHeight: 300,
+                          minWidth: 96,
+                          minHeight: 96,
+                        ),
+                        child: Image.memory(
+                          image.bytes,
+                          fit: BoxFit.contain,
+                          cacheWidth: 600,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, __, ___) =>
+                              _BrokenImage(name: image.name),
+                        ),
+                      )
+                    : SizedBox(
+                        width: 104,
+                        height: 104,
+                        child: Image.memory(
+                          image.bytes,
+                          fit: BoxFit.cover,
+                          cacheWidth: 300,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, __, ___) =>
+                              _BrokenImage(name: image.name),
+                        ),
+                      ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static void _showFullImage(BuildContext context, MessageImage image) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(8),
+        child: GestureDetector(
+          onTap: () => Navigator.of(dialogContext).pop(),
+          child: InteractiveViewer(
+            minScale: 0.8,
+            maxScale: 5,
+            child: Image.memory(
+              image.bytes,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => _BrokenImage(name: image.name),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BrokenImage extends StatelessWidget {
+  const _BrokenImage({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 104,
+      height: 104,
+      color: IdriciColors.sunken,
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.broken_image_outlined,
+              size: 24, color: IdriciColors.textDim),
+          const SizedBox(height: 4),
+          Text(
+            'تعذّر عرض الصورة',
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: IdriciType.micro,
+              color: IdriciColors.textDim,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1378,7 +1501,11 @@ class IdriciAttachmentChipData {
     required this.onRemove,
     this.uploadProgress,
     this.uploadComplete = false,
+    this.thumbnail,
   });
+
+  /// معاينة مصغّرة حقيقية للصورة المختارة (بدل الأيقونة)، أو null لغير الصور.
+  final Uint8List? thumbnail;
 
   final String name;
 
@@ -1447,6 +1574,22 @@ class IdriciAttachmentStrip extends StatelessWidget {
                         ))
                       else if (item.uploadComplete)
                         const Icon(Icons.check_circle, size: 22, color: Colors.green)
+                      else if (item.thumbnail != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: Image.memory(
+                              item.thumbnail!,
+                              fit: BoxFit.cover,
+                              cacheWidth: 120,
+                              gaplessPlayback: true,
+                              errorBuilder: (_, __, ___) => Icon(item.icon,
+                                  size: 20, color: IdriciColors.accentDeep),
+                            ),
+                          ),
+                        )
                       else
                         Icon(item.icon, size: 20, color: IdriciColors.accentDeep),
                       const SizedBox(width: 8),

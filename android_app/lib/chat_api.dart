@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -13,12 +14,31 @@ class ChatMessage {
     this.withImage = false,
     this.isPending = false,
     this.isLocal = false,
+    this.images = const <MessageImage>[],
   });
 
   final String role;
   final String text;
   final bool isError;
+
+  /// لقطة الكاميرا الحية (غير صور المرفقات). لا علاقة لها بـ [images].
   final bool withImage;
+
+  /// معاينات صور رفعها المستخدم مرفقةً بهذه الرسالة (تُعرض داخل الفقاعة).
+  final List<MessageImage> images;
+
+  /// نسخة من الرسالة بصور معاينة مرفقة (لا تغيّر شيئاً آخر).
+  ChatMessage withImages(List<MessageImage> imgs, {String? text}) {
+    return ChatMessage(
+      role,
+      text ?? this.text,
+      isError: isError,
+      withImage: withImage,
+      isPending: isPending,
+      isLocal: isLocal,
+      images: imgs,
+    );
+  }
 
   /// C5: رسالة مستخدم محفوظة على الهاتف لم يصل بها الخادم بعد (انقطاع أو
   /// خادم نائم). لا ردّ عليها، ولا تدخل في السجل المرسل إلى الخادم.
@@ -219,7 +239,17 @@ class ChatModelOption {
     required this.available,
     required this.reason,
     required this.isDefault,
+    this.vision,
+    this.visionVia = '',
   });
+
+  /// هل يحلّل هذا الاختيار الصور فعلاً؟ (من فهرس المزود في الخادم، لا افتراض).
+  /// null = لا معلومة (خادم أقدم): لا نمنع الإرسال والخادم يتحقق.
+  /// هذا دعم **تحليل** الصور فقط؛ ليس إنشاء صور.
+  final bool? vision;
+
+  /// اسم نموذج الرؤية الذي تُوجَّه إليه الصور إن اختلف عن النموذج المختار.
+  final String visionVia;
 
   /// معرّف المزود المسجّل في الخادم (مثل groq / fortytwo / gemini).
   final String provider;
@@ -245,6 +275,8 @@ class ChatModelOption {
       available: json['available'] == true,
       reason: json['reason']?.toString() ?? '',
       isDefault: json['is_default'] == true,
+      vision: json['vision'] is bool ? json['vision'] as bool : null,
+      visionVia: json['vision_via']?.toString() ?? '',
     );
   }
 }
@@ -448,6 +480,9 @@ class ChatApi {
 
   /// يرسل JSON مع تدفّق Base64 من القرص مباشرةً؛ لا ينشئ نسخة ZIP كاملة
   /// ولا سلسلة Base64 ضخمة في RAM. يحافظ على عقد الخادم الحالي.
+  ///
+  /// الأحجام تُقاس لحظة الإرسال من المحتوى الفعلي (لا القيمة المخزّنة)، لأن
+  /// أي فرق بين الطول المعلَن والمرسَل يُفسد الطلب فلا تصل الصورة.
   Future<Map<String, dynamic>> _requestWithAttachments(
     Uri uri,
     Map<String, dynamic> body,
@@ -459,21 +494,46 @@ class ChatApi {
     if (base.isEmpty || base.last != 125) {
       throw ChatApiException('تعذّر تجهيز بيانات الإرسال.');
     }
-    final prefix = <int>[...base.take(base.length - 1), ...utf8.encode(',"attachments":[')];
+
+    // الأحجام الفعلية أولاً: أي ملف فُقد أو فرغ يُبلَّغ باسمه قبل أي اتصال.
+    final lengths = <int>[];
+    var totalBytes = 0;
+    for (final a in attachments) {
+      try {
+        final n = await a.resolveLength();
+        lengths.add(n);
+        totalBytes += n;
+      } catch (e) {
+        AttachmentLog.add('upload', '«${a.name}» $e');
+        throw ChatApiException('تعذّر قراءة المرفق «${a.name}»: $e');
+      }
+    }
+    if (totalBytes > ChatAttachmentLimits.maxTotalBytes) {
+      throw ChatApiException(
+          'حجم المرفقات يتجاوز ${formatBytes(ChatAttachmentLimits.maxTotalBytes)}.');
+    }
+
+    final prefix = <int>[
+      ...base.take(base.length - 1),
+      ...utf8.encode(',"attachments":['),
+    ];
     const suffix = '],"attachments_consent":true}';
     var contentLength = prefix.length + utf8.encode(suffix).length;
     for (var i = 0; i < attachments.length; i++) {
       final a = attachments[i];
-      final itemPrefix = utf8.encode('${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"');
-      contentLength += itemPrefix.length + (((a.size + 2) ~/ 3) * 4) + 2;
+      final itemPrefix = utf8
+          .encode('${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"');
+      contentLength += itemPrefix.length + (((lengths[i] + 2) ~/ 3) * 4) + 2;
     }
 
     final request = http.StreamedRequest('POST', uri)
       ..headers.addAll(_headers)
       ..contentLength = contentLength;
     final client = http.Client();
+    final pendingResponse = client.send(request).timeout(timeout);
+    // لا أخطاء غير ملتقطة إن انقطع الاتصال قبل أن نقرأ الرد.
+    unawaited(pendingResponse.then<void>((_) {}, onError: (Object _) {}));
     try {
-      final pendingResponse = client.send(request).timeout(timeout);
       var sent = 0;
       void write(List<int> chunk) {
         request.sink.add(chunk);
@@ -486,16 +546,30 @@ class ChatApi {
       write(prefix);
       for (var i = 0; i < attachments.length; i++) {
         final a = attachments[i];
-        write(utf8.encode('${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"'));
+        write(utf8.encode(
+            '${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"'));
         var carry = <int>[];
-        await for (final chunk in a.openRead()) {
-          if (chunk.isEmpty) continue;
-          carry.addAll(chunk);
-          final usable = carry.length - (carry.length % 3);
-          if (usable > 0) {
-            write(utf8.encode(base64.encode(carry.sublist(0, usable))));
-            carry = carry.sublist(usable);
+        var read = 0;
+        try {
+          await for (final chunk in a.openRead()) {
+            if (chunk.isEmpty) continue;
+            read += chunk.length;
+            carry.addAll(chunk);
+            final usable = carry.length - (carry.length % 3);
+            if (usable > 0) {
+              write(utf8.encode(base64.encode(carry.sublist(0, usable))));
+              carry = carry.sublist(usable);
+            }
           }
+        } catch (e) {
+          AttachmentLog.add('upload', '«${a.name}» فشلت القراءة: $e');
+          throw ChatApiException('تعذّر قراءة المرفق «${a.name}»: $e');
+        }
+        if (read != lengths[i]) {
+          AttachmentLog.add('upload',
+              '«${a.name}» تغيّر الحجم أثناء القراءة ($read ≠ ${lengths[i]})');
+          throw ChatApiException(
+              'تغيّر حجم «${a.name}» أثناء الرفع؛ أعد المحاولة.');
         }
         if (carry.isNotEmpty) write(utf8.encode(base64.encode(carry)));
         write(utf8.encode('"}'));
@@ -506,8 +580,27 @@ class ChatApi {
       onUploadProgress?.call(1.0);
       return _decodeResponse(response);
     } catch (e) {
-      try { await request.sink.close(); } catch (_) {}
-      if (e is ChatApiException) rethrow;
+      try {
+        await request.sink.close();
+      } catch (_) {}
+      if (e is ChatApiException) {
+        if (e.statusCode != null) {
+          AttachmentLog.add('upload', 'رفض الخادم ${e.statusCode}: ${e.message}');
+        }
+        rethrow;
+      }
+      // الخادم قد يرفض مبكراً (مثل 413) ويغلق الاتصال أثناء الكتابة: نقرأ
+      // ردّه الفعلي بدل رسالة انقطاع مضلّلة.
+      try {
+        final early = await pendingResponse.timeout(const Duration(seconds: 5));
+        final resp = await http.Response.fromStream(early);
+        return _decodeResponse(resp);
+      } on ChatApiException catch (server) {
+        AttachmentLog.add(
+            'upload', 'رفض الخادم ${server.statusCode}: ${server.message}');
+        rethrow;
+      } catch (_) {}
+      AttachmentLog.add('upload', 'انقطاع الاتصال: ${e.runtimeType}');
       throw ChatApiException('تعذّر رفع المرفقات: $e', offline: true);
     } finally {
       client.close();
