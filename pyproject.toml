@@ -11,6 +11,9 @@ dependencies = [
     "fastapi>=0.115,<1.0",
     "uvicorn[standard]>=0.30,<1.0",
     "pydantic>=2.8,<3.0",
+    # دعم مرفقات الصور وPDF أساسي في المحادثة، لا ميزة اختيارية قد تغيب على Render.
+    "Pillow>=10.0",
+    "pypdf>=4.0,<7.0",
 
 ]
 
