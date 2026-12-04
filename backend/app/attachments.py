@@ -5,7 +5,8 @@
   الذاكرة بحدود صارمة، فلا يوجد Zip Slip أصلاً، وتُرفض المسارات المريبة).
 - كل حدّ (عدد/حجم/نسبة ضغط/إجمالي بعد الفك/نص مستخرج) مفروض هنا.
 - الفيديو لا يُحلَّل إلا باستخراج إطارات فعلية (ffmpeg أو OpenCV إن وُجدا)؛
-  وإلا يُذكر ذلك صراحةً ولا يُدّعى تحليله. كذلك PDF بلا pypdf وصور غير JPEG بلا Pillow.
+  وإلا يُذكر ذلك صراحةً ولا يُدّعى تحليله. تعتمد قراءة PDF وتحويل الصور على
+  pypdf وPillow المثبّتتين ضمن الاعتماديات الأساسية.
 - لا يُحفظ شيء: الملفات المؤقتة للفيديو فقط وتُحذف فور الانتهاء.
 - نص الملف يُعامَل بيانات لا تعليمات.
 """
@@ -26,8 +27,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 MAX_FILES = 5
-MAX_FILE_BYTES = 8 * 1024 * 1024
-MAX_TOTAL_BYTES = 16 * 1024 * 1024
+MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_TOTAL_BYTES = 100 * 1024 * 1024
 MAX_TEXT_PER_FILE = 20_000
 MAX_TEXT_TOTAL = 60_000
 MAX_IMAGES = 4
@@ -184,7 +185,7 @@ def _pdf_text(data: bytes) -> tuple[str, int, bool]:
 
 
 def _to_jpeg(data: bytes) -> str | None:
-    """JPEG base64 مصغّر؛ بلا Pillow لا يُقبل غير JPEG سليم الحجم."""
+    """JPEG base64 مصغّر؛ Pillow اعتماد أساسي لتحويل صيغ الصور المدعومة."""
     try:
         from PIL import Image
     except ImportError:
