@@ -34,11 +34,11 @@ from app.providers.base import (
     ProviderNotFound,
     options_json,
 )
-from app.providers.fortytwo_adapter import FortyTwoAdapter
 from app.providers.gemini_adapter import GeminiAdapter
 from app.providers.groq_adapter import GroqAdapter
 from app.providers.mock_adapter import MockAdapter
 from app.providers.openai_compatible_adapter import OpenAICompatibleAdapter
+from app.providers.openrouter_adapter import OpenRouterAdapter
 
 # المزود الأساسي الافتراضي.
 DEFAULT_PROVIDER_NAME = "groq"
@@ -77,7 +77,7 @@ def adapter_kinds() -> list[dict[str, Any]]:
     ]
 
 
-for _cls in (GroqAdapter, GeminiAdapter, FortyTwoAdapter,
+for _cls in (GroqAdapter, GeminiAdapter, OpenRouterAdapter,
              OpenAICompatibleAdapter, MockAdapter):
     register_adapter_kind(_cls)
 
@@ -165,14 +165,11 @@ class ProviderRegistry:
 
     # ------------------------------------------------------------ زرع أولي
     def ensure_seeded(self) -> None:
-        """يزرع الافتراضيين، ويرحّل قواعد البيانات القديمة مرة واحدة.
+        """تهيئة Groq وGemini وOpenRouter، وإزالة FortyTwo مرة واحدة.
 
-        يزرع التثبيت الجديد Groq وGemini وFortyTwo. أما القواعد القديمة
-        فتُرحَّل مرة واحدة لإظهار المزودين الناقصين وتفعيل Gemini.
-        المفتاح غير الموجود يظل سبباً واضحاً لعدم إتاحة الاختيار.
+        Groq يبقى الافتراضي. لا يعاد إنشاء مزود حذفه المستخدم بعد التهيئة.
         """
-        count = self.settings.count()
-        if not count:
+        if not self.settings.count():
             self.settings.insert(
                 ProviderConfig(name="groq", kind="groq", label="Groq",
                                enabled=True),
@@ -181,22 +178,26 @@ class ProviderRegistry:
                 ProviderConfig(name="gemini", kind="gemini",
                                label="Google Gemini", enabled=True))
             self.settings.insert(
-                ProviderConfig(name="fortytwo", kind="fortytwo",
-                               label="FortyTwo", enabled=True))
-            # لا يُسمح بالاختيار إلا إذا كان مفتاح المزود موجوداً فعلاً.
-            self.settings.set_meta_once("builtin_providers_v2", "1")
+                ProviderConfig(name="openrouter", kind="openrouter",
+                               label="OpenRouter (مجاني فقط)", enabled=True,
+                               model="deepseek/deepseek-v4.1-flash-1017:free"))
+            self.settings.set_meta_once("builtin_providers_v3", "1")
             return
 
-        # ترحيل لمرة واحدة لقواعد البيانات التي سبق أن أُنشئت قبل تسجيل FortyTwo.
-        # لا يعيد إنشاء مزود حذفه المستخدم بعد إتمام الترحيل.
-        migration = "builtin_providers_v2"
+        # ترحيل آمن لقواعد البيانات الحالية: حذف FortyTwo وإضافة OpenRouter.
+        # لا نمس Groq الافتراضي أو إعداد Gemini أو أي مزود مخصص آخر.
+        migration = "builtin_providers_v3"
         if self.settings.get_meta(migration) is None:
-            if self.settings.get("gemini") is not None:
-                self.settings.update("gemini", {"enabled": True})
-            if self.settings.get("fortytwo") is None:
+            if self.settings.get_meta("builtin_providers_v2") is None:
+                if self.settings.get("gemini") is not None:
+                    self.settings.update("gemini", {"enabled": True})
+            self.settings.delete("fortytwo")
+            if self.settings.get("openrouter") is None:
                 self.settings.insert(
-                    ProviderConfig(name="fortytwo", kind="fortytwo",
-                                   label="FortyTwo", enabled=True))
+                    ProviderConfig(
+                        name="openrouter", kind="openrouter",
+                        label="OpenRouter (مجاني فقط)", enabled=True,
+                        model="deepseek/deepseek-v4.1-flash-1017:free"))
             self.settings.set_meta_once(migration, "1")
 
     # ------------------------------------------------------------ بناء

@@ -17,9 +17,9 @@ from urllib.request import Request, urlopen
 from app.providers.base import ProviderAdapter
 from app.providers.registry import ProviderRegistry
 
-# ترتيب العرض: Groq ثم FortyTwo ثم Gemini ثم أي مزود آخر.
-_KIND_ORDER = {"groq": 0, "fortytwo": 1, "gemini": 2}
-_DISCOVERY_KINDS = {"fortytwo"}
+# ترتيب العرض: Groq ثم OpenRouter ثم Gemini ثم أي مزود آخر.
+_KIND_ORDER = {"groq": 0, "openrouter": 1, "gemini": 2}
+_DISCOVERY_KINDS = {"openrouter"}
 _CACHE_TTL = 300.0
 _MAX_DISCOVERED = 50
 _cache: dict[str, tuple[float, list[str]]] = {}
@@ -44,14 +44,17 @@ def _fetch_model_ids(adapter: ProviderAdapter) -> list[str]:
     ids: list[str] = []
     for item in (data.get("data") if isinstance(data, dict) else None) or []:
         mid = item.get("id") if isinstance(item, dict) else None
-        if isinstance(mid, str) and 0 < len(mid) <= 120 and mid not in ids:
+        # لا نعرض إلا النماذج ذات اللاحقة :free؛ سعر صفر وحده لا يكفي
+        # لأن بعض النماذج المجانية السعر تتطلب حساباً ممولاً.
+        if (isinstance(mid, str) and mid.endswith(":free")
+                and 0 < len(mid) <= 120 and mid not in ids):
             ids.append(mid)
     return ids[:_MAX_DISCOVERED]
 
 
 def _models_for(cfg, adapter: ProviderAdapter, fetcher) -> list[str]:
     configured = adapter.effective_model()
-    models = [configured] if configured else []
+    models = ([configured] if configured and cfg.kind != "openrouter" else [])
     if cfg.kind in _DISCOVERY_KINDS:
         now = time.monotonic()
         hit = _cache.get(cfg.name)
@@ -62,11 +65,22 @@ def _models_for(cfg, adapter: ProviderAdapter, fetcher) -> list[str]:
                 found = (fetcher or _fetch_model_ids)(adapter)
             except Exception:  # noqa: BLE001 — الفشل لا يُسقط القائمة
                 found = []
+            if cfg.kind == "openrouter":
+                found = [mid for mid in found if isinstance(mid, str) and mid.endswith(":free")]
             if found:
                 _cache[cfg.name] = (now, found)
-        for mid in found:
-            if mid not in models:
-                models.append(mid)
+        if cfg.kind == "openrouter":
+            # مصدر الحقيقة هو فهرس OpenRouter: لا نسمح بعرض اسم مدفوع أو
+            # نموذج مجاني لم يعد موجوداً في القائمة الحالية.
+            models = list(found)
+            if not found and configured:
+                # عند تعذر جلب الفهرس مؤقتاً نُبقي النموذج الافتراضي وحده
+                # لتجنب إخفاء الخادم بالكامل، مع بقاء التحقق من API عند الطلب.
+                models = [configured]
+        else:
+            for mid in found:
+                if mid not in models:
+                    models.append(mid)
     return models
 
 
