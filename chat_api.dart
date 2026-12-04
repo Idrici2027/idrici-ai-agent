@@ -1,0 +1,909 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'chat_attachments.dart';
+
+/// One message in the conversation.
+class ChatMessage {
+  const ChatMessage(
+    this.role,
+    this.text, {
+    this.isError = false,
+    this.withImage = false,
+    this.isPending = false,
+    this.isLocal = false,
+  });
+
+  final String role;
+  final String text;
+  final bool isError;
+  final bool withImage;
+
+  /// C5: رسالة مستخدم محفوظة على الهاتف لم يصل بها الخادم بعد (انقطاع أو
+  /// خادم نائم). لا ردّ عليها، ولا تدخل في السجل المرسل إلى الخادم.
+  final bool isPending;
+
+  /// a1: الرد ولّده نموذج إدريسي المحلي (الخادم غير متاح)، لا الخادم.
+  final bool isLocal;
+}
+
+/// A saved conversation returned by the backend.
+class SavedConversation {
+  const SavedConversation({
+    required this.id,
+    required this.title,
+    this.created,
+    this.updated,
+    this.messageCount = 0,
+  });
+
+  final String id;
+  final String title;
+  final double? created;
+  final double? updated;
+  final int messageCount;
+
+  factory SavedConversation.fromJson(Map<String, dynamic> json) {
+    return SavedConversation(
+      id: json['id']?.toString() ?? '',
+      title: json['title']?.toString() ?? 'محادثة جديدة',
+      created: (json['created'] as num?)?.toDouble(),
+      updated: (json['updated'] as num?)?.toDouble(),
+      messageCount: (json['message_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// A saved conversation and its messages.
+class ConversationDetails {
+  const ConversationDetails({
+    required this.conversation,
+    required this.messages,
+  });
+
+  final SavedConversation conversation;
+  final List<ChatMessage> messages;
+}
+
+/// One saved memory (a fact the agent keeps; "learned" ones were added
+/// automatically).
+class SavedMemory {
+  const SavedMemory({
+    required this.id,
+    required this.content,
+    required this.category,
+    this.createdAt,
+  });
+
+  final int id;
+  final String content;
+  final String category;
+
+  /// تاريخ إنشاء الذكرى على الخادم (UTC) إن أعاده الخادم، وإلا null (B122).
+  final DateTime? createdAt;
+
+  bool get isLearned => category == 'learned';
+
+  factory SavedMemory.fromJson(Map<String, dynamic> json) {
+    return SavedMemory(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      content: json['content']?.toString() ?? '',
+      category: json['category']?.toString() ?? 'note',
+      createdAt: _epochSecondsToUtc(json['created']),
+    );
+  }
+}
+
+/// تجربة محفوظة على الخادم كما يعيدها `GET /experiences` (B123). نموذج قراءة
+/// فقط بحقول الخادم نفسها؛ لا يُحوَّل إلى نموذج الهاتف ولا يُنسخ إليه.
+class SavedExperience {
+  const SavedExperience({
+    required this.id,
+    required this.title,
+    required this.content,
+    required this.category,
+    required this.outcome,
+    this.conversationId,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  /// معرّف الخادم (عدد صحيح)؛ لا يختلط بمعرّفات الهاتف النصية.
+  final int id;
+  final String title;
+  final String content;
+
+  /// حالة التجربة على الخادم: verified / proposed / failed / useful.
+  final String category;
+
+  /// نص النتيجة كما سجّله الخادم (قد يكون فارغاً).
+  final String outcome;
+
+  /// المحادثة التي نشأت منها التجربة (علاقتها الأصلية على الخادم) إن وُجدت.
+  final String? conversationId;
+
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory SavedExperience.fromJson(Map<String, dynamic> json) {
+    final conv = json['conversation_id']?.toString();
+    return SavedExperience(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      title: json['title']?.toString() ?? '',
+      content: json['content']?.toString() ?? '',
+      category: json['category']?.toString() ?? 'proposed',
+      outcome: json['outcome']?.toString() ?? '',
+      conversationId: conv == null || conv.isEmpty ? null : conv,
+      createdAt: _epochSecondsToUtc(json['created']),
+      updatedAt: _epochSecondsToUtc(json['updated']),
+    );
+  }
+}
+
+/// مهارة محفوظة على الخادم كما يعيدها `GET /skills` (B124). نموذج قراءة فقط
+/// بحقول الخادم نفسها؛ لا يُحوَّل إلى نموذج الهاتف ولا يُنسخ إليه. الخادم لا
+/// يعيد هنا مصدر تعلّم ولا حالة تعطيل؛ الإصدارات والتشغيلات في نقاط منفصلة.
+class SavedSkill {
+  const SavedSkill({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.content,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  /// معرّف الخادم (عدد صحيح)؛ لا يختلط بمعرّفات الهاتف النصية.
+  final int id;
+  final String name;
+  final String description;
+
+  /// نص المهارة الحالي (خطتها) كما هو على الخادم.
+  final String content;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory SavedSkill.fromJson(Map<String, dynamic> json) {
+    return SavedSkill(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      content: json['content']?.toString() ?? '',
+      createdAt: _epochSecondsToUtc(json['created']),
+      updatedAt: _epochSecondsToUtc(json['updated']),
+    );
+  }
+}
+
+/// يحوّل ثواني العصر التي يخزّنها الخادم (`created REAL`) إلى وقت UTC،
+/// أو null إن كانت القيمة غائبة أو غير صالحة.
+DateTime? _epochSecondsToUtc(Object? raw) {
+  if (raw is! num || !raw.isFinite || raw <= 0) return null;
+  return DateTime.fromMillisecondsSinceEpoch((raw * 1000).round(), isUtc: true);
+}
+
+/// حالة التعلم التلقائي كما يعيدها الخادم (B119).
+class LearningSettingsState {
+  const LearningSettingsState({
+    required this.autoLearn,
+    required this.lockedByAdmin,
+    required this.effective,
+  });
+
+  /// إعداد المستخدم المحفوظ: هل التعلم التلقائي مفعّل؟
+  final bool autoLearn;
+
+  /// قفل المسؤول على الخادم (IDRICI_AUTO_LEARN=0) يعلو إعداد المستخدم.
+  final bool lockedByAdmin;
+
+  /// هل يكتسب الوكيل معلومات جديدة فعلاً الآن؟
+  final bool effective;
+
+  factory LearningSettingsState.fromJson(Map<String, dynamic> json) {
+    return LearningSettingsState(
+      autoLearn: json['auto_learn'] != false,
+      lockedByAdmin: json['locked_by_admin'] == true,
+      effective: json['effective'] != false,
+    );
+  }
+}
+
+/// نموذج واحد قابل للاختيار كما يعيده `GET /chat/models` (مصدره سجل مزودي
+/// الخادم؛ لا قائمة مكتوبة في التطبيق).
+class ChatModelOption {
+  const ChatModelOption({
+    required this.provider,
+    required this.model,
+    required this.group,
+    required this.available,
+    required this.reason,
+    required this.isDefault,
+  });
+
+  /// معرّف المزود المسجّل في الخادم (مثل groq / fortytwo / gemini).
+  final String provider;
+  final String model;
+
+  /// اسم المزود للعرض.
+  final String group;
+
+  /// false = معطَّل أو مفتاحه غير مُعدّ في الخادم (لا يُختار).
+  final bool available;
+
+  /// disabled / not_configured / '' .
+  final String reason;
+  final bool isDefault;
+
+  String get id => '$provider::$model';
+
+  factory ChatModelOption.fromJson(Map<String, dynamic> json) {
+    return ChatModelOption(
+      provider: json['provider']?.toString() ?? '',
+      model: json['model']?.toString() ?? '',
+      group: json['group']?.toString() ?? json['provider']?.toString() ?? '',
+      available: json['available'] == true,
+      reason: json['reason']?.toString() ?? '',
+      isDefault: json['is_default'] == true,
+    );
+  }
+}
+
+/// قائمة النماذج من الخادم مع الافتراضي (Groq عند عدم وجود اختيار سابق).
+class ChatModelCatalog {
+  const ChatModelCatalog({
+    required this.models,
+    this.defaultProvider,
+    this.defaultModel,
+  });
+
+  final List<ChatModelOption> models;
+  final String? defaultProvider;
+  final String? defaultModel;
+
+  ChatModelOption? find(String provider, String model) {
+    for (final m in models) {
+      if (m.provider == provider && m.model == model) return m;
+    }
+    return null;
+  }
+
+  /// النموذج الافتراضي المتاح، وإلا أول متاح.
+  ChatModelOption? get defaultOption {
+    final p = defaultProvider;
+    final m = defaultModel;
+    if (p != null && m != null) {
+      final found = find(p, m);
+      if (found != null && found.available) return found;
+    }
+    for (final o in models) {
+      if (o.available) return o;
+    }
+    return null;
+  }
+
+  factory ChatModelCatalog.fromJson(Map<String, dynamic> json) {
+    final raw = json['models'];
+    final def = json['default'];
+    return ChatModelCatalog(
+      models: raw is List
+          ? raw
+              .whereType<Map<String, dynamic>>()
+              .map(ChatModelOption.fromJson)
+              .where((o) => o.provider.isNotEmpty && o.model.isNotEmpty)
+              .toList()
+          : const [],
+      defaultProvider: def is Map ? def['provider']?.toString() : null,
+      defaultModel: def is Map ? def['model']?.toString() : null,
+    );
+  }
+}
+
+class ChatApiException implements Exception {
+  ChatApiException(this.message, {this.offline = false, this.statusCode});
+
+  final String message;
+
+  /// true حين تعذّر الوصول إلى الخادم أصلاً (انقطاع/مهلة)، لا حين ردّ برفض
+  /// (B127B1). عليه يُسجَّل تغيير الحالة معلّقاً بدل عدّه فشلاً.
+  final bool offline;
+
+  /// رمز HTTP حين ردّ الخادم برفض (B127B2)، وإلا null.
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}
+
+/// Talks to the Idrici backend.
+class ChatApi {
+  static const String _url = String.fromEnvironment(
+    'IDRICI_URL',
+    defaultValue: 'https://idrici-ai-agent.onrender.com/chat',
+  );
+
+  static const String _apiKey =
+      String.fromEnvironment('IDRICI_API_KEY');
+
+  static const int maxHistory = 20;
+
+  Uri _endpoint(String path, {Map<String, String>? query}) {
+    return Uri.parse(_url).replace(path: path, queryParameters: query);
+  }
+
+  /// True when the server answered "conversation not found" - which is what
+  /// happens after the server lost its database.
+  static bool isConversationMissing(Object error) {
+    return error is ChatApiException &&
+        error.message.toLowerCase().contains('conversation not found');
+  }
+
+  /// C5: هل فشل الطلب لأن الخادم غير متاح (انقطاع/مهلة/نوم أو خطأ 5xx)؟
+  /// عندها تُحفظ رسالة المستخدم محلياً وتستمر المحادثة؛ أما رفض الخادم نفسه
+  /// (مفتاح خاطئ، رسالة غير صالحة ...) فيبقى خطأً ظاهراً كما كان.
+  static bool isServerUnreachable(Object error) {
+    if (error is! ChatApiException) return false;
+    if (error.offline) return true;
+    final code = error.statusCode;
+    return code != null && code >= 500;
+  }
+
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        if (_apiKey.isNotEmpty) 'X-API-Key': _apiKey,
+      };
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    Uri uri, {
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 90),
+    void Function(double progress)? onUploadProgress,
+  }) async {
+    late http.Response response;
+
+    try {
+      switch (method) {
+        case 'GET':
+          response = await http
+              .get(uri, headers: _headers)
+              .timeout(timeout);
+          break;
+        case 'POST':
+          if (onUploadProgress == null) {
+            response = await http.post(uri, headers: _headers,
+                body: jsonEncode(body ?? {})).timeout(timeout);
+          } else {
+            final bytes = utf8.encode(jsonEncode(body ?? {}));
+            final request = http.StreamedRequest('POST', uri)
+              ..headers.addAll(_headers)
+              ..contentLength = bytes.length;
+            final client = http.Client();
+            try {
+              const chunkSize = 32 * 1024;
+              var sent = 0;
+              final pendingResponse = client.send(request).timeout(timeout);
+              onUploadProgress(0);
+              for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+                final end = (offset + chunkSize < bytes.length)
+                    ? offset + chunkSize : bytes.length;
+                request.sink.add(bytes.sublist(offset, end));
+                sent = end;
+                onUploadProgress(bytes.isEmpty ? 1 : sent / bytes.length);
+              }
+              await request.sink.close();
+              response = await http.Response.fromStream(await pendingResponse);
+            } finally {
+              client.close();
+            }
+          }
+          break;
+        case 'PUT':
+          response = await http
+              .put(
+                uri,
+                headers: _headers,
+                body: jsonEncode(body ?? {}),
+              )
+              .timeout(timeout);
+          break;
+        case 'PATCH':
+          response = await http
+              .patch(
+                uri,
+                headers: _headers,
+                body: jsonEncode(body ?? {}),
+              )
+              .timeout(timeout);
+          break;
+        case 'DELETE':
+          response = await http
+              .delete(uri, headers: _headers)
+              .timeout(timeout);
+          break;
+        default:
+          throw ChatApiException('طريقة الطلب غير مدعومة.');
+      }
+    } catch (e) {
+      if (e is ChatApiException) rethrow;
+      throw ChatApiException('تعذر الاتصال بالخادم: $e', offline: true);
+    }
+
+    return _decodeResponse(response);
+  }
+
+  Map<String, dynamic> _decodeResponse(http.Response response) {
+    final responseBody = utf8.decode(response.bodyBytes);
+    Map<String, dynamic> data = {};
+    try {
+      final decoded = jsonDecode(responseBody);
+      if (decoded is Map<String, dynamic>) data = decoded;
+    } catch (_) {}
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final detail = data['detail']?.toString() ?? 'HTTP ${response.statusCode}';
+      throw ChatApiException(detail, statusCode: response.statusCode);
+    }
+    return data;
+  }
+
+  /// يرسل JSON مع تدفّق Base64 من القرص مباشرةً؛ لا ينشئ نسخة ZIP كاملة
+  /// ولا سلسلة Base64 ضخمة في RAM. يحافظ على عقد الخادم الحالي.
+  Future<Map<String, dynamic>> _requestWithAttachments(
+    Uri uri,
+    Map<String, dynamic> body,
+    List<PendingAttachment> attachments, {
+    Duration timeout = const Duration(seconds: 300),
+    void Function(double progress)? onUploadProgress,
+  }) async {
+    final base = utf8.encode(jsonEncode(body));
+    if (base.isEmpty || base.last != 125) {
+      throw ChatApiException('تعذّر تجهيز بيانات الإرسال.');
+    }
+    final prefix = <int>[...base.take(base.length - 1), ...utf8.encode(',"attachments":[')];
+    const suffix = '],"attachments_consent":true}';
+    var contentLength = prefix.length + utf8.encode(suffix).length;
+    for (var i = 0; i < attachments.length; i++) {
+      final a = attachments[i];
+      final itemPrefix = utf8.encode('${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"');
+      contentLength += itemPrefix.length + (((a.size + 2) ~/ 3) * 4) + 2;
+    }
+
+    final request = http.StreamedRequest('POST', uri)
+      ..headers.addAll(_headers)
+      ..contentLength = contentLength;
+    final client = http.Client();
+    try {
+      final pendingResponse = client.send(request).timeout(timeout);
+      var sent = 0;
+      void write(List<int> chunk) {
+        request.sink.add(chunk);
+        sent += chunk.length;
+        onUploadProgress?.call(
+          (sent / contentLength).clamp(0.0, 1.0).toDouble());
+      }
+
+      onUploadProgress?.call(0);
+      write(prefix);
+      for (var i = 0; i < attachments.length; i++) {
+        final a = attachments[i];
+        write(utf8.encode('${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"'));
+        var carry = <int>[];
+        await for (final chunk in a.openRead()) {
+          if (chunk.isEmpty) continue;
+          carry.addAll(chunk);
+          final usable = carry.length - (carry.length % 3);
+          if (usable > 0) {
+            write(utf8.encode(base64.encode(carry.sublist(0, usable))));
+            carry = carry.sublist(usable);
+          }
+        }
+        if (carry.isNotEmpty) write(utf8.encode(base64.encode(carry)));
+        write(utf8.encode('"}'));
+      }
+      write(utf8.encode(suffix));
+      await request.sink.close();
+      final response = await http.Response.fromStream(await pendingResponse);
+      onUploadProgress?.call(1.0);
+      return _decodeResponse(response);
+    } catch (e) {
+      try { await request.sink.close(); } catch (_) {}
+      if (e is ChatApiException) rethrow;
+      throw ChatApiException('تعذّر رفع المرفقات: $e', offline: true);
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Create a new saved conversation.
+  Future<SavedConversation> createConversation({
+    String title = 'محادثة جديدة',
+  }) async {
+    final data = await _request(
+      'POST',
+      _endpoint('/conversations'),
+      body: {'title': title},
+    );
+
+    return SavedConversation.fromJson(data);
+  }
+
+  /// Return the saved conversations.
+  Future<List<SavedConversation>> listConversations() async {
+    final data = await _request(
+      'GET',
+      _endpoint('/conversations'),
+    );
+
+    final items = data['conversations'];
+    if (items is! List) return [];
+
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(SavedConversation.fromJson)
+        .toList();
+  }
+
+  /// Load one conversation and its complete message history.
+  Future<ConversationDetails> getConversation(
+    String conversationId,
+  ) async {
+    final uri = _endpoint(
+      '/conversations/${Uri.encodeComponent(conversationId)}',
+    );
+
+    final data = await _request('GET', uri);
+
+    final conversationData = data['conversation'];
+    if (conversationData is! Map<String, dynamic>) {
+      throw ChatApiException('بيانات المحادثة غير صالحة.');
+    }
+
+    final rawMessages = data['messages'];
+    final messages = <ChatMessage>[];
+
+    if (rawMessages is List) {
+      for (final item in rawMessages) {
+        if (item is Map<String, dynamic>) {
+          messages.add(
+            ChatMessage(
+              item['role']?.toString() ?? 'assistant',
+              item['content']?.toString() ?? '',
+            ),
+          );
+        }
+      }
+    }
+
+    return ConversationDetails(
+      conversation:
+          SavedConversation.fromJson(conversationData),
+      messages: messages,
+    );
+  }
+
+  /// Delete one saved conversation.
+  Future<void> deleteConversation(
+    String conversationId,
+  ) async {
+    await _request(
+      'DELETE',
+      _endpoint(
+        '/conversations/${Uri.encodeComponent(conversationId)}',
+      ),
+    );
+  }
+
+  /// Everything the server holds (used to refresh the on-device backup).
+  /// [since] is a server timestamp: only newer conversations are returned.
+  Future<Map<String, dynamic>> backup({
+    double? since,
+    bool includeConversations = true,
+  }) {
+    return _request(
+      'GET',
+      _endpoint('/backup', query: {
+        if (since != null) 'since': since.toString(),
+        'include_conversations': includeConversations.toString(),
+      }),
+    );
+  }
+
+  /// Gives the server data it lost (conversations, memories, ...).
+  Future<Map<String, dynamic>> restore(Map<String, dynamic> data) {
+    return _request('POST', _endpoint('/restore'), body: data);
+  }
+
+  /// الأسئلة المؤجلة (C5B4): يُنادى فقط من `DeferredLearningSync` بعد موافقة
+  /// المستخدم الصريحة. الخادم يحفظها بمعرّفها الثابت بلا تكرار، وردّه نتيجة
+  /// كل معرّف (`results`)؛ ليست معرفة ولا إجابات.
+  Future<Map<String, dynamic>> syncDeferredQuestions(
+    List<Map<String, Object?>> items,
+  ) {
+    return _request(
+      'POST',
+      _endpoint('/deferred-questions/sync'),
+      body: {'items': items},
+    );
+  }
+
+  /// Rename one saved conversation.
+  Future<void> renameConversation(
+    String conversationId,
+    String title,
+  ) async {
+    await _request(
+      'PATCH',
+      _endpoint(
+        '/conversations/${Uri.encodeComponent(conversationId)}',
+      ),
+      body: {'title': title},
+    );
+  }
+
+  /// الجامعة الافتراضية: يطلب من خادم Idrici دروساً من الإنترنت لمواد محددة.
+  /// كل درس يعود بمصدره (url) وتاريخ جلبه ودرجة ثقته (imported).
+  Future<Map<String, dynamic>> fetchUniversityLessons(
+      List<Map<String, dynamic>> subjects) {
+    return _request('POST', _endpoint('/university/lessons'),
+        body: {'subjects': subjects});
+  }
+
+  /// Everything the agent remembers (saved + learned facts).
+  Future<List<SavedMemory>> listMemories() async {
+    final data = await _request('GET', _endpoint('/memories'));
+    final items = data['memories'];
+    if (items is! List) return [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(SavedMemory.fromJson)
+        .toList();
+  }
+
+  /// تجارب الخادم (B123): القراءة فقط عبر النقطة الموجودة `GET /experiences`.
+  Future<List<SavedExperience>> listExperiences() async {
+    final data = await _request('GET', _endpoint('/experiences'));
+    final items = data['experiences'];
+    if (items is! List) return [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(SavedExperience.fromJson)
+        .toList();
+  }
+
+  /// مهارات الخادم (B124): القراءة فقط عبر النقطة الموجودة `GET /skills`.
+  Future<List<SavedSkill>> listSkills() async {
+    final data = await _request('GET', _endpoint('/skills'));
+    final items = data['skills'];
+    if (items is! List) return [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(SavedSkill.fromJson)
+        .toList();
+  }
+
+  /// تاريخ مهارة الخادم: إصداراتها ونتائجها ومقترحاتها (قراءة فقط، B95).
+  Future<Map<String, dynamic>> skillHistory(int id) =>
+      _request('GET', _endpoint('/skills/$id/history'));
+
+  /// تقييم مهارة الخادم من سجل تشغيلها وبؤر الإخفاق (قراءة فقط، B83).
+  Future<Map<String, dynamic>> skillEvaluation(int id) =>
+      _request('GET', _endpoint('/skills/$id/evaluation'));
+
+  /// آخر تشغيلات مهارة الخادم بنتائجها وإخفاقاتها (قراءة فقط، B83).
+  Future<Map<String, dynamic>> skillRuns(int id, {int limit = 20}) =>
+      _request(
+          'GET', _endpoint('/skills/$id/runs', query: {'limit': '$limit'}));
+
+  /// سجل تفعيل مهارة الخادم ورجوعاتها (قراءة فقط، B94).
+  Future<Map<String, dynamic>> skillActivations(int id, {int limit = 20}) =>
+      _request('GET',
+          _endpoint('/skills/$id/activations', query: {'limit': '$limit'}));
+
+  // ---- مكتبة الأساليب (C3): نقاط الخادم /methods/* (انظر method_library.py)
+
+  /// يبحث الخادم عن الأسلوب في مصادر حقيقية ويعيد حزمة معرفة موثَّقة. عند
+  /// انقطاع المصادر يردّ 503 برمز offline فيُؤجَّل البحث ولا يضيع الاسم.
+  Future<Map<String, dynamic>> researchMethod(
+    String name, {
+    Map<String, dynamic>? known,
+    List<Map<String, dynamic>> history = const [],
+    Map<String, dynamic>? clarification,
+    bool havePack = false,
+    bool refresh = false,
+  }) =>
+      _request('POST', _endpoint('/methods/research'), body: {
+        'name': name,
+        if (known != null) 'known': known,
+        if (history.isNotEmpty) 'history': history,
+        if (clarification != null) 'clarification': clarification,
+        if (havePack) 'have_pack': true,
+        if (refresh) 'refresh': true,
+      });
+
+  /// شرح بلغة مختارة، أو «تعمّق أكثر» عند تحديد [focus].
+  Future<Map<String, dynamic>> explainMethod({
+    required String name,
+    required String lang,
+    required Map<String, dynamic> pack,
+    String? focus,
+  }) =>
+      _request('POST', _endpoint('/methods/explain'), body: {
+        'name': name,
+        'lang': lang,
+        'pack': pack,
+        if (focus != null) 'focus': focus,
+      });
+
+  /// امتحان بمستوى 1..6 دون تكرار الأسئلة [avoid].
+  Future<Map<String, dynamic>> examMethod({
+    required String name,
+    required String lang,
+    required int level,
+    required Map<String, dynamic> pack,
+    required List<String> avoid,
+  }) =>
+      _request('POST', _endpoint('/methods/exam'), body: {
+        'name': name,
+        'lang': lang,
+        'level': level,
+        'pack': pack,
+        'avoid': avoid,
+      });
+
+  /// تصحيح إجابات امتحان (المجموع يُعاد حسابه على الخادم).
+  Future<Map<String, dynamic>> gradeMethod({
+    required Map<String, dynamic> exam,
+    required Map<String, String> answers,
+    required String lang,
+  }) =>
+      _request('POST', _endpoint('/methods/grade'),
+          body: {'exam': exam, 'answers': answers, 'lang': lang});
+
+  Future<void> deleteMemory(int id) async {
+    await _request('DELETE', _endpoint('/memories/$id'));
+  }
+
+  /// حذف نهائي لعنصر على الخادم (B128A): `DELETE /<collection>/<id>`، مع
+  /// `request_id` و`shared_id` اختياريين يُسجَّلان مع أثر الحذف. الخادم يعدّ
+  /// تكرار الحذف نجاحاً (`already_deleted`). [collection] هو `memories` أو
+  /// `experiences` أو `skills`. لا مسار حذف جديد في الخادم: النقاط الموجودة
+  /// نفسها.
+  ///
+  /// B128A2: يعيد ردّ الخادم نفسه (`verified` و`already_deleted`)؛ لا يُعدّ
+  /// الحذف مؤكَّداً إلا إذا أعاد الخادم `verified: true`.
+  Future<Map<String, dynamic>> deleteServerItem(String collection, int id,
+      {String? requestId, String? sharedId}) {
+    final query = <String, String>{
+      if (requestId != null && requestId.isNotEmpty) 'request_id': requestId,
+      if (sharedId != null && sharedId.isNotEmpty) 'shared_id': sharedId,
+    };
+    return _request('DELETE',
+        _endpoint('/$collection/$id', query: query.isEmpty ? null : query));
+  }
+
+  /// يضبط حالة عنصر عقل على الخادم: [state] هو `disabled` أو `active` (B127B2).
+  /// [collection] هو `memories` أو `experiences` أو `skills`. لا حذف هنا.
+  /// العقد المفترض: `PATCH /<collection>/<id>/state` بجسم
+  /// `{"state": ..., "requested_at": <ISO UTC>}`؛ الخادم الذي يدعم الطابع
+  /// يتجاهل الطلب الأقدم من حالته الحالية. 2xx هو التأكيد، وإن أعاد الخادم
+  /// `state` فيجب أن يطابق المطلوب وإلا يُعدّ الطلب غير مؤكَّد.
+  Future<void> setServerItemState(
+      String collection, int id, String state, DateTime requestedAt) async {
+    final data = await _request('PATCH', _endpoint('/$collection/$id/state'),
+        body: {
+          'state': state,
+          'requested_at': requestedAt.toUtc().toIso8601String(),
+        });
+    final echoed = data['state'];
+    if (echoed != null && echoed != state) {
+      throw ChatApiException('الخادم لم يؤكد الحالة المطلوبة.');
+    }
+  }
+
+  /// حالة التعلم التلقائي المحفوظة على الخادم (B119).
+  Future<LearningSettingsState> getLearningSettings() async {
+    final data = await _request('GET', _endpoint('/learning/settings'));
+    return LearningSettingsState.fromJson(data);
+  }
+
+  /// يشغّل التعلم التلقائي أو يوقفه مؤقتاً؛ الخادم يحفظه بشكل دائم
+  /// ويطبّقه على اكتساب المعلومات الجديدة فقط (B119).
+  Future<LearningSettingsState> setAutoLearn(bool enabled) async {
+    final data = await _request(
+      'PUT',
+      _endpoint('/learning/settings'),
+      body: {'auto_learn': enabled},
+    );
+    return LearningSettingsState.fromJson(data);
+  }
+
+  /// المزودون والنماذج المتاحة للاختيار (من سجل مزودي الخادم).
+  Future<ChatModelCatalog> fetchChatModels() async {
+    final data = await _request('GET', _endpoint('/chat/models'));
+    return ChatModelCatalog.fromJson(data);
+  }
+
+  /// Send a message and return the assistant reply.
+  Future<String> send(
+    String message,
+    List<ChatMessage> previous, {
+    String? imageBase64,
+    bool fromVoice = false,
+    String? conversationId,
+    List<Map<String, Object?>>? localContext,
+    // اختيار صريح من المستخدم؛ null = السلوك السابق (الافتراضي/التلقائي).
+    String? provider,
+    String? model,
+    // مرفقات محلية تُقرأ وتُرسل بتدفق Base64 بعد موافقة المستخدم الصريحة.
+    List<PendingAttachment>? attachments,
+    // ملاحظات الخادم عمّا لم يُقرأ من المرفقات (وتجاهل الصور).
+    void Function(List<String> notes)? onNotes,
+    void Function(double progress)? onUploadProgress,
+  }) async {
+    // C5: رسائل الخطأ والرسائل المعلّقة (لم تصل الخادم) لا تدخل السجل.
+    final real =
+        previous.where((m) => !m.isError && !m.isPending).toList();
+
+    final recent = real.length > maxHistory
+        ? real.sublist(real.length - maxHistory)
+        : real;
+
+    final history = recent
+        .map((m) => {
+              'role': m.role,
+              'content': m.text,
+            })
+        .toList();
+
+    final body = <String, dynamic>{
+      'message': message,
+      'input_mode': fromVoice ? 'voice' : 'text',
+      'history': history,
+      if (conversationId != null)
+        'conversation_id': conversationId,
+      if (imageBase64 != null && imageBase64.isNotEmpty)
+        'image': imageBase64,
+      if (provider != null && provider.isNotEmpty && model != null) ...{
+        'provider': provider,
+        'model': model,
+      },
+      // B126: عناصر العقل المحلي. لا يُمرَّر هنا إلا ما أجازته بوابة الخصوصية
+      // (BrainContextSharingPolicy)؛ القائمة الفارغة أو null = لا يُرسل شيء،
+      // ولا حقل موافقة. الخادم يتجاهلها أصلاً بلا موافقة صريحة في الطلب.
+      if (localContext != null && localContext.isNotEmpty) ...{
+        'local_context': localContext,
+        'local_context_consent': true,
+      },
+    };
+
+    final hasFiles = attachments != null && attachments.isNotEmpty;
+    final data = hasFiles
+        ? await _requestWithAttachments(
+            Uri.parse(_url), body, attachments!,
+            timeout: const Duration(seconds: 300),
+            onUploadProgress: onUploadProgress,
+          )
+        : await _request(
+            'POST', Uri.parse(_url), body: body,
+            timeout: const Duration(seconds: 90),
+          );
+
+    if (onNotes != null) {
+      final notes = <String>[
+        if (data['attachment_notes'] is List)
+          for (final n in data['attachment_notes'] as List) n.toString(),
+        if (data['image_ignored'] == true)
+          'النموذج المختار لا يدعم الصور، فتم تجاهلها.',
+      ];
+      if (notes.isNotEmpty) onNotes(notes);
+    }
+
+    final reply = data['reply']?.toString();
+
+    if (reply == null || reply.isEmpty) {
+      throw ChatApiException('لم يصل رد من الخادم.');
+    }
+
+    return reply;
+  }
+}
