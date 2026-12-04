@@ -1292,15 +1292,12 @@ class _HomeScreenState extends State<HomeScreen>
 
       if (!mounted) return;
 
-      // المرفقات تُقرأ هنا؛ فشل القراءة يُبقي النص والمرفقات كما هي.
-      List<Map<String, String>>? payloadFiles;
+      // لا نقرأ الملفات إلى الذاكرة هنا؛ ChatApi يرسلها تدريجياً من القرص.
       if (hasFiles) {
-        setState(() { _uploadingAttachments = true; _attachmentUploadProgress = 0; });
-        payloadFiles = [
-          for (final a in attachments)
-            {'name': a.name, 'data': await a.readBase64()},
-        ];
-        if (!mounted) return;
+        setState(() {
+          _uploadingAttachments = true;
+          _attachmentUploadProgress = 0;
+        });
       }
 
       // Create a persistent conversation when needed.
@@ -1374,7 +1371,7 @@ class _HomeScreenState extends State<HomeScreen>
                   : envelope.localContextWire,
               provider: modelChoice?.provider,
               model: modelChoice?.model,
-              attachments: payloadFiles,
+              attachments: hasFiles ? attachments : null,
               onNotes: noteLines.addAll,
               onUploadProgress: (p) { if (mounted) setState(() => _attachmentUploadProgress = p.clamp(0.0, 1.0).toDouble()); },
             );
@@ -1403,7 +1400,7 @@ class _HomeScreenState extends State<HomeScreen>
                   : envelope.localContextWire,
               provider: modelChoice?.provider,
               model: modelChoice?.model,
-              attachments: payloadFiles,
+              attachments: hasFiles ? attachments : null,
               onNotes: noteLines.addAll,
               onUploadProgress: (p) { if (mounted) setState(() => _attachmentUploadProgress = p.clamp(0.0, 1.0).toDouble()); },
             );
@@ -1480,7 +1477,11 @@ class _HomeScreenState extends State<HomeScreen>
       // وتستمر المحادثة محلياً بدل أن تتعطل؛ ويرفعها المزامنة عند عوده.
       if (hasFiles) {
         // فشل الرفع/المعالجة: لا يضيع النص ولا المرفقات، ويبقى النموذج المختار.
-        setState(() => _uploadingAttachments = false);
+        setState(() {
+          _uploadingAttachments = false;
+          // لا نعرض علامة نجاح خضراء إذا رفض الخادم الملف أو تعذّرت معالجته.
+          _attachmentUploadProgress = 0;
+        });
         if (_input.text.trim().isEmpty && restoreText.isNotEmpty) {
           _input.text = restoreText;
         }

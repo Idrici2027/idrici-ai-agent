@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'chat_attachments.dart';
+
 /// One message in the conversation.
 class ChatMessage {
   const ChatMessage(
@@ -427,25 +429,89 @@ class ChatApi {
       throw ChatApiException('تعذر الاتصال بالخادم: $e', offline: true);
     }
 
-    final responseBody = utf8.decode(response.bodyBytes);
+    return _decodeResponse(response);
+  }
 
+  Map<String, dynamic> _decodeResponse(http.Response response) {
+    final responseBody = utf8.decode(response.bodyBytes);
     Map<String, dynamic> data = {};
     try {
       final decoded = jsonDecode(responseBody);
-      if (decoded is Map<String, dynamic>) {
-        data = decoded;
-      }
+      if (decoded is Map<String, dynamic>) data = decoded;
     } catch (_) {}
-
-    if (response.statusCode < 200 ||
-        response.statusCode >= 300) {
-      final detail =
-          data['detail']?.toString() ??
-          'HTTP ${response.statusCode}';
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final detail = data['detail']?.toString() ?? 'HTTP ${response.statusCode}';
       throw ChatApiException(detail, statusCode: response.statusCode);
     }
-
     return data;
+  }
+
+  /// يرسل JSON مع تدفّق Base64 من القرص مباشرةً؛ لا ينشئ نسخة ZIP كاملة
+  /// ولا سلسلة Base64 ضخمة في RAM. يحافظ على عقد الخادم الحالي.
+  Future<Map<String, dynamic>> _requestWithAttachments(
+    Uri uri,
+    Map<String, dynamic> body,
+    List<PendingAttachment> attachments, {
+    Duration timeout = const Duration(seconds: 300),
+    void Function(double progress)? onUploadProgress,
+  }) async {
+    final base = utf8.encode(jsonEncode(body));
+    if (base.isEmpty || base.last != 125) {
+      throw ChatApiException('تعذّر تجهيز بيانات الإرسال.');
+    }
+    final prefix = <int>[...base.take(base.length - 1), ...utf8.encode(',"attachments":[')];
+    const suffix = '],"attachments_consent":true}';
+    var contentLength = prefix.length + utf8.encode(suffix).length;
+    for (var i = 0; i < attachments.length; i++) {
+      final a = attachments[i];
+      final itemPrefix = utf8.encode('${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"');
+      contentLength += itemPrefix.length + (((a.size + 2) ~/ 3) * 4) + 2;
+    }
+
+    final request = http.StreamedRequest('POST', uri)
+      ..headers.addAll(_headers)
+      ..contentLength = contentLength;
+    final client = http.Client();
+    try {
+      final pendingResponse = client.send(request).timeout(timeout);
+      var sent = 0;
+      void write(List<int> chunk) {
+        request.sink.add(chunk);
+        sent += chunk.length;
+        onUploadProgress?.call(
+          (sent / contentLength).clamp(0.0, 1.0).toDouble());
+      }
+
+      onUploadProgress?.call(0);
+      write(prefix);
+      for (var i = 0; i < attachments.length; i++) {
+        final a = attachments[i];
+        write(utf8.encode('${i == 0 ? '' : ','}{"name":${jsonEncode(a.name)},"data":"'));
+        var carry = <int>[];
+        await for (final chunk in a.openRead()) {
+          if (chunk.isEmpty) continue;
+          carry.addAll(chunk);
+          final usable = carry.length - (carry.length % 3);
+          if (usable > 0) {
+            write(utf8.encode(base64.encode(carry.sublist(0, usable))));
+            carry = carry.sublist(usable);
+          }
+        }
+        if (carry.isNotEmpty) write(utf8.encode(base64.encode(carry)));
+        write(utf8.encode('"}'));
+      }
+      write(utf8.encode(suffix));
+      await request.sink.close();
+      final response = await http.Response.fromStream(await pendingResponse);
+      onUploadProgress?.call(1.0);
+      return _decodeResponse(response);
+    } catch (e) {
+      try { await request.sink.close(); } catch (_) {}
+      if (e is ChatApiException) rethrow;
+      throw ChatApiException('تعذّر رفع المرفقات: $e', offline: true);
+    } finally {
+      client.close();
+    }
   }
 
   /// Create a new saved conversation.
@@ -768,8 +834,8 @@ class ChatApi {
     // اختيار صريح من المستخدم؛ null = السلوك السابق (الافتراضي/التلقائي).
     String? provider,
     String? model,
-    // مرفقات [{name, data(base64)}] مع موافقة المستخدم الصريحة على إرسالها.
-    List<Map<String, String>>? attachments,
+    // مرفقات محلية تُقرأ وتُرسل بتدفق Base64 بعد موافقة المستخدم الصريحة.
+    List<PendingAttachment>? attachments,
     // ملاحظات الخادم عمّا لم يُقرأ من المرفقات (وتجاهل الصور).
     void Function(List<String> notes)? onNotes,
     void Function(double progress)? onUploadProgress,
@@ -801,10 +867,6 @@ class ChatApi {
         'provider': provider,
         'model': model,
       },
-      if (attachments != null && attachments.isNotEmpty) ...{
-        'attachments': attachments,
-        'attachments_consent': true,
-      },
       // B126: عناصر العقل المحلي. لا يُمرَّر هنا إلا ما أجازته بوابة الخصوصية
       // (BrainContextSharingPolicy)؛ القائمة الفارغة أو null = لا يُرسل شيء،
       // ولا حقل موافقة. الخادم يتجاهلها أصلاً بلا موافقة صريحة في الطلب.
@@ -815,13 +877,16 @@ class ChatApi {
     };
 
     final hasFiles = attachments != null && attachments.isNotEmpty;
-    final data = await _request(
-      'POST',
-      Uri.parse(_url),
-      body: body,
-      timeout: Duration(seconds: hasFiles ? 240 : 90),
-      onUploadProgress: hasFiles ? onUploadProgress : null,
-    );
+    final data = hasFiles
+        ? await _requestWithAttachments(
+            Uri.parse(_url), body, attachments!,
+            timeout: const Duration(seconds: 300),
+            onUploadProgress: onUploadProgress,
+          )
+        : await _request(
+            'POST', Uri.parse(_url), body: body,
+            timeout: const Duration(seconds: 90),
+          );
 
     if (onNotes != null) {
       final notes = <String>[

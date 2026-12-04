@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -91,8 +92,22 @@ class PendingAttachment {
   String get detail => '$typeLabel · ${formatBytes(size)}';
 
   /// المحتوى base64 للإرسال. يرمي إن تعذّرت القراءة (ملف حُذف مثلاً).
+  /// مصدر القراءة المتدفق؛ لا يحمّل الملفات الكبيرة كاملة في ذاكرة الهاتف.
+  Stream<List<int>> openRead() {
+    if (bytes != null) return Stream<List<int>>.value(bytes!);
+    if (path.isEmpty) {
+      throw StateError('لا يوجد مسار صالح لقراءة الملف: $name');
+    }
+    return File(path).openRead(0, size);
+  }
+
+  /// يبقى متاحاً للملفات الصغيرة أو الاستعمالات القديمة فقط.
   Future<String> readBase64() async {
-    final data = bytes ?? await File(path).readAsBytes();
+    if (bytes != null) {
+      if (bytes!.isEmpty) throw StateError('الملف فارغ أو تعذّرت قراءته');
+      return base64Encode(bytes!);
+    }
+    final data = await File(path).readAsBytes();
     if (data.isEmpty) throw StateError('الملف فارغ أو تعذّرت قراءته');
     return base64Encode(data);
   }
@@ -122,14 +137,14 @@ Future<AttachmentPickResult> pickAttachments(
       break;
     case AttachmentSource.video:
       picked = await FilePicker.platform
-          .pickFiles(type: FileType.video, allowMultiple: true, withData: true);
+          .pickFiles(type: FileType.video, allowMultiple: true, withData: false);
       break;
     case AttachmentSource.pdf:
       picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['pdf'],
         allowMultiple: true,
-        withData: true,
+        withData: false,
       );
       break;
     case AttachmentSource.document:
@@ -137,7 +152,7 @@ Future<AttachmentPickResult> pickAttachments(
         type: FileType.custom,
         allowedExtensions: _docExts.toList(),
         allowMultiple: true,
-        withData: true,
+        withData: false,
       );
       break;
     case AttachmentSource.archive:
@@ -145,12 +160,12 @@ Future<AttachmentPickResult> pickAttachments(
         type: FileType.custom,
         allowedExtensions: const ['zip'],
         allowMultiple: true,
-        withData: true,
+        withData: false,
       );
       break;
     case AttachmentSource.any:
       picked = await FilePicker.platform
-          .pickFiles(type: FileType.any, allowMultiple: true, withData: true);
+          .pickFiles(type: FileType.any, allowMultiple: true, withData: false);
       break;
   }
 
@@ -200,6 +215,8 @@ Future<AttachmentPickResult> pickAttachments(
       PendingAttachment(
         name: file.name,
         path: path,
+        // بعض منتقيات Android تعيد bytes دون مسار؛ لا نفقد الصورة المختارة.
+        bytes: path.isEmpty ? bytes : null,
         size: size,
         kind: attachmentKindFor(file.name),
       ),
