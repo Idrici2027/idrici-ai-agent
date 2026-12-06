@@ -107,7 +107,10 @@ def main():
         encoded = [encode_sample(tok, train[i]) for i in idx]
         ids, mk = batchify(encoded)
         loss, g = model.loss_and_grads(params, cfg, ids, mk)
-        lr = a.lr * min(1.0, gstep / warm) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * gstep / horizon)))
+        # Clamp the cosine progress: without this, cos(pi * gstep / horizon)
+        # starts rising again after horizon and unintentionally restarts the LR.
+        progress = min(max(gstep / horizon, 0.0), 1.0)
+        lr = a.lr * min(1.0, gstep / warm) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * progress)))
         opt.step(params, g, lr)
         ema = loss if ema is None else 0.98 * ema + 0.02 * loss
         if step % 20 == 0:
