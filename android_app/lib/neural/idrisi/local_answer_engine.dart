@@ -8,8 +8,11 @@ import 'subword_tokenizer.dart';
 
 /// كيف وُلّد الجواب المحلي.
 enum LocalAnswerMode {
-  /// وُلّد بالنموذج العصبي ونجح في فحص التأسيس على الأدلة.
+  /// وُلّد بالنموذج العصبي واجتاز فحص التأسيس على الأدلة.
   neural,
+
+  /// وُلّد للنموذج من دون دليل مسترجع؛ يجب التعامل معه كجواب غير متحقق.
+  neuralUnverified,
 
   /// صيغ حتمياً من الأدلة المربوطة (النموذج غير متاح أو لم يجتز الفحص).
   composed,
@@ -87,7 +90,12 @@ class LocalAnswerEngine {
     final plan = planner.plan(q, candidates, recent);
     final notes = <String>[];
 
-    if (plan.intent == 'unknown') {
+    // Unknown means "no retrieved evidence", not "do not run the model".
+    // General factual questions may still use the model's trained parameters;
+    // private, time-sensitive and user-specific questions must abstain.
+    final generalWithoutEvidence = plan.intent == 'unknown' &&
+        _isGeneralKnowledgeQuestion(q);
+    if (plan.intent == 'unknown' && !generalWithoutEvidence) {
       return LocalAnswer(
           text: AnswerComposer.unknownText, mode: LocalAnswerMode.unknown,
           intent: plan.intent, evidence: const [], linkCount: 0);
@@ -97,15 +105,22 @@ class LocalAnswerEngine {
     final tok = tokenizer;
     if (m != null && tok != null) {
       try {
+        final generationIntent = generalWithoutEvidence ? 'fact' : plan.intent;
         final prompt = IdrisiPromptBuilder(tok).build(
-            intent: plan.intent, items: plan.toPromptItems(), history: recent, question: q);
+            intent: generationIntent, items: plan.toPromptItems(), history: recent, question: q);
         final ids = decoder.generate(m, prompt);
         final text = tok.decode(ids).trim();
-        final problem = _groundingProblem(text, plan, q, recent);
+        final problem = _groundingProblem(text, plan, q, recent,
+            allowUnverifiedGeneral: generalWithoutEvidence);
         if (problem == null) {
           return LocalAnswer(
-              text: text, mode: LocalAnswerMode.neural, intent: plan.intent,
-              evidence: plan.evidence, linkCount: plan.linkCount, notes: notes);
+              text: text,
+              mode: generalWithoutEvidence ? LocalAnswerMode.neuralUnverified : LocalAnswerMode.neural,
+              intent: generationIntent, evidence: plan.evidence,
+              linkCount: plan.linkCount,
+              notes: generalWithoutEvidence
+                  ? const ['توليد من الأوزان دون دليل مسترجع؛ صحة المعلومة غير متحققة محلياً.']
+                  : notes);
         }
         notes.add('رُفض الناتج العصبي: $problem');
       } on Object catch (e) {
@@ -119,6 +134,18 @@ class LocalAnswerEngine {
         text: composer.compose(plan, q, recent), mode: LocalAnswerMode.composed,
         intent: plan.intent, evidence: plan.evidence, linkCount: plan.linkCount, notes: notes);
   }
+
+  static final RegExp _privateOrDynamicQuestion = RegExp(
+      r'(رصيد|حسابي|رقم هاتفي|هاتف صديقي|اسم جاري|جاري|سيارتي|ركنت|أكلت|البارحة|أمس|غدا|غداً|اليوم|سعر الذهب|حالة الطقس|نتيجة الامتحان|موعد رحلتي|رحلتي القادمة)',
+      caseSensitive: false);
+
+  static final RegExp _generalKnowledgeQuestion = RegExp(
+      r'(ما عاصمة|عاصمة|ما الفرق|الفرق بين|ما هو|ما هي|ما معنى|معنى|اشرح|عرّف|عرف|من هو|من هي|كيف يعمل|كيف تعمل|لماذا)',
+      caseSensitive: false);
+
+  bool _isGeneralKnowledgeQuestion(String q) =>
+      !_privateOrDynamicQuestion.hasMatch(q) &&
+      _generalKnowledgeQuestion.hasMatch(q);
 
   String? _tryArithmetic(String q) {
     final m = _arith.firstMatch(q);
@@ -167,7 +194,8 @@ class LocalAnswerEngine {
   static const List<String> _honest = ['لا أملك', 'لم أجد', 'لا أعرف', 'لا أريد أن أخمّن', 'لا أريد أن أخمن'];
 
   /// يعيد سبب الرفض أو null إن كان الجواب مقبولاً.
-  String? _groundingProblem(String text, AnswerPlan plan, String question, List<PromptTurn> history) {
+  String? _groundingProblem(String text, AnswerPlan plan, String question, List<PromptTurn> history,
+      {bool allowUnverifiedGeneral = false}) {
     if (text.length < 2) return 'جواب فارغ';
     if (text.length > 600) return 'جواب طويل جداً';
     final words = text.split(RegExp(r'\s+'));
@@ -180,12 +208,23 @@ class LocalAnswerEngine {
     }
     if (text.contains(RegExp(r'<[^>]*>'))) return 'رموز خاصة في الناتج';
 
-    final novel = _novelWord(text, plan, question, history);
-    if (novel != null) return 'كلمة غير مدعومة بالأدلة: $novel';
+    // Novel-word and evidence-overlap checks are appropriate for retrieval-grounded
+    // answers, but would reject almost every useful free-generation answer.
+    if (!allowUnverifiedGeneral) {
+      final novel = _novelWord(text, plan, question, history);
+      if (novel != null) return 'كلمة غير مدعومة بالأدلة: $novel';
+    }
 
     if (plan.intent == 'chat') return null;
     if (plan.evidence.isEmpty) {
-      // سند الجواب هو سياق المحادثة فقط.
+      // No evidence: permit only a minimally relevant generated answer, and mark
+      // it neuralUnverified at the call site. Do not present it as verified fact.
+      if (allowUnverifiedGeneral) {
+        final qTerms = ArabicText.terms(question);
+        final answerTerms = ArabicText.terms(text);
+        final overlap = qTerms.intersection(answerTerms);
+        return overlap.isEmpty ? 'الناتج لا يرتبط بمصطلحات السؤال' : null;
+      }
       final h = plan.historySupport;
       if (h == null) return _honest.any(text.contains) ? null : 'جواب بلا دليل';
       final overlap = ArabicText.terms(text).intersection(ArabicText.terms(h));

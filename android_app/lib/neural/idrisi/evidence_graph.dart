@@ -227,10 +227,17 @@ class EvidencePlanner {
 
   String? _historySupport(Set<String> qTerms, List<PromptTurn> history) {
     if (qTerms.isEmpty) return null;
+    // A single shared token among a multi-term question is too weak: it caused
+    // unrelated old turns to be injected as if they answered the current query.
+    final minimumShared = qTerms.length >= 2 ? 2 : 1;
     for (var i = history.length - 1; i >= 0; i--) {
       final t = history[i];
       if (t.role != 'u') continue;
-      if (ArabicText.terms(t.text).intersection(qTerms).isNotEmpty) return t.text;
+      final previousTerms = ArabicText.terms(t.text);
+      final shared = previousTerms.intersection(qTerms);
+      if (shared.length < minimumShared) continue;
+      if (shared.length / qTerms.length < 0.5) continue;
+      return t.text;
     }
     return null;
   }
