@@ -75,6 +75,13 @@ void main() {
       expect(plan.historySupport, contains('بجاية'));
     });
 
+    test('كلمة مشتركة واحدة لا تربط سؤالاً عاماً برسالة قديمة', () {
+      final plan = planner.plan('ما الفرق بين الخادم والحاسوب الشخصي', const [],
+          const [PromptTurn('u', 'الخادم')]);
+      expect(plan.historySupport, isNull);
+      expect(plan.intent, 'unknown');
+    });
+
     test('التكرار يُحذف ولا يتجاوز العدد الأقصى', () {
       final plan = planner.plan('ما اسمي', [
         mem('اسم المستخدم كريم'), mem('اسم المستخدم  كريم'),
@@ -152,10 +159,24 @@ void main() {
       expect(a.text, contains('بجاية'));
     });
 
-    test('غير معروف: اعتراف لا اختلاق', () {
+    test('السؤال الشخصي غير المدعوم يظل مجهولاً ولا يخمّن', () {
       final a = engine.answer(question: 'كم رصيدي في البنك', candidates: [mem('اسم المستخدم كريم')]);
       expect(a.mode, LocalAnswerMode.unknown);
       expect(a.text, contains('لا أملك'));
+    });
+
+    test('سؤال معرفة عامة يمر إلى نية fact بدلاً من إيقاف التوليد عند unknown', () {
+      final a = engine.answer(
+          question: 'ما الفرق بين الذكاء الاصطناعي والتعلم الآلي؟', candidates: const []);
+      expect(a.mode, LocalAnswerMode.neuralUnverified);
+      expect(a.intent, 'fact');
+      expect(a.text, isNotEmpty);
+      expect(a.notes.join(' '), contains('غير متحققة'));
+    });
+
+    test('السؤال العام الذي ينتج جواباً غير مرتبط لا يُقبل', () {
+      final a = engine.answer(question: 'ما عاصمة الجزائر؟', candidates: const []);
+      expect(a.mode, LocalAnswerMode.unknown);
     });
 
     test('دردشة', () {
