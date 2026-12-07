@@ -140,8 +140,6 @@ class _HomeScreenState extends State<HomeScreen>
         lessonFetcher: _fetchUniversityLessons,
       );
 
-  /// تفعيل وضع ملء الشاشة الحقيقي للعالم الافتراضي.
-  /// لا نعيد إنشاء WorldController، لذلك تبقى حالة العالم كما هي.
   void _setWorldExpanded(bool expanded) {
     if (!mounted) return;
     setState(() => _worldExpanded = expanded);
@@ -804,6 +802,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   void dispose() {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     WidgetsBinding.instance.removeObserver(this);
     _syncScheduler.dispose();
     _avatar.tracking.removeListener(_onTrackingChanged);
@@ -4779,102 +4778,87 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   @override
-  void dispose() {
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
 
     return PopScope<void>(
       canPop: !_worldExpanded,
       onPopInvoked: (didPop) {
-        // زر الرجوع في Android يصغّر العالم أولاً ولا يغادر التطبيق.
         if (!didPop && _worldExpanded) {
           _world?.resetExpanded();
           _setWorldExpanded(false);
         }
       },
       child: Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: IdriciColors.bg,
-      drawer: _buildConversationsDrawer(),
-      onDrawerChanged: (open) {
-        if (open) unawaited(_refreshConversations());
-      },
-      endDrawer: _buildBrainDrawer(),
-      onEndDrawerChanged: (open) {
-        // فتح اللوحة أو إغلاقها يعيدها إلى قائمة «مخ الوكيل».
-        if (_brainPage != null) setState(() => _brainPage = null);
-        if (open) {
-          unawaited(_refreshMemories());
-          unawaited(_refreshPhoneMemories());
-          unawaited(_refreshKnowledge());
-          unawaited(_refreshExperiences());
-          unawaited(_refreshServerExperiences());
-          unawaited(_refreshSkills());
-          unawaited(_refreshServerSkills());
-          unawaited(_refreshLearning());
-          unawaited(_refreshLearningSettings());
-        }
-      },
-      appBar: _worldExpanded ? null : _buildTopBar(),
-      body: _worldExpanded
-          ? Stack(
-              fit: StackFit.expand,
-              children: [
-                if (_worldMode && _world != null)
-                  WorldView(controller: _world!)
-                else
-                  const SizedBox.expand(),
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: SafeArea(child: _buildWorldExitButton()),
-                ),
-              ],
-            )
-          : SafeArea(
-        child: LayoutBuilder(
-          builder: (context, box) {
-            return Column(
-              children: [
-                AvatarStage(
-                  height: (_worldMode && _worldExpanded)
-                      ? (box.maxHeight - 76 < 240 ? 240.0 : box.maxHeight - 76)
-                      : _stageHeightFor(box.maxHeight, keyboardOpen),
-                  dock: _worldMode ? null : _buildDock(),
-                  status: IdriciStatusLine(state: _state, text: _statusText),
-                  // المجسم الواقعي يبقى حياً في الشجرة (Offstage) ولا يُستبدل؛
-                  // العالم يُرسم فوقه ويُزال عند العودة.
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Offstage(
-                        offstage: _worldMode,
-                        child: AvatarView(controller: _avatar),
-                      ),
-                      if (_worldMode && _world != null) ...[
-                        WorldView(controller: _world!),
-                        Positioned(
-                          top: 8,
-                          right: 8,
-                          child: _buildWorldExitButton(),
-                        ),
-                      ],
-                    ],
+        key: _scaffoldKey,
+        backgroundColor: IdriciColors.bg,
+        drawer: _buildConversationsDrawer(),
+        onDrawerChanged: (open) {
+          if (open) unawaited(_refreshConversations());
+        },
+        endDrawer: _buildBrainDrawer(),
+        onEndDrawerChanged: (open) {
+          if (_brainPage != null) setState(() => _brainPage = null);
+          if (open) {
+            unawaited(_refreshMemories());
+            unawaited(_refreshPhoneMemories());
+            unawaited(_refreshKnowledge());
+            unawaited(_refreshExperiences());
+            unawaited(_refreshServerExperiences());
+            unawaited(_refreshSkills());
+            unawaited(_refreshServerSkills());
+            unawaited(_refreshLearning());
+            unawaited(_refreshLearningSettings());
+          }
+        },
+        appBar: _worldExpanded ? null : _buildTopBar(),
+        body: _worldExpanded && _world != null
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  WorldView(controller: _world!),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: SafeArea(child: _buildWorldExitButton()),
                   ),
+                ],
+              )
+            : SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    return Column(
+                      children: [
+                        AvatarStage(
+                          height: _stageHeightFor(box.maxHeight, keyboardOpen),
+                          dock: _worldMode ? null : _buildDock(),
+                          status: IdriciStatusLine(state: _state, text: _statusText),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Offstage(
+                                offstage: _worldMode,
+                                child: AvatarView(controller: _avatar),
+                              ),
+                              if (_worldMode && _world != null) ...[
+                                WorldView(controller: _world!),
+                                Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: _buildWorldExitButton(),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (!_worldExpanded)
+                          Expanded(child: _buildTranscript()),
+                        if (!_worldExpanded) _buildInputBar(),
+                      ],
+                    );
+                  },
                 ),
-                if (!(_worldMode && _worldExpanded))
-                  Expanded(child: _buildTranscript()),
-                _buildInputBar(),
-              ],
-            );
-          },
-        ),
-      ),
+              ),
       ),
     );
   }
