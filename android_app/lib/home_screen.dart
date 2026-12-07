@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'avatar_view.dart';
 import 'idrici_design.dart';
@@ -135,11 +136,19 @@ class _HomeScreenState extends State<HomeScreen>
   WorldController _ensureWorld() => _world ??= WorldController(
         store: _worldStore,
         onMind: _worldSink.handle,
-        onExpandChanged: (v) {
-          if (mounted) setState(() => _worldExpanded = v);
-        },
+        onExpandChanged: _setWorldExpanded,
         lessonFetcher: _fetchUniversityLessons,
       );
+
+  /// تفعيل وضع ملء الشاشة الحقيقي للعالم الافتراضي.
+  /// لا نعيد إنشاء WorldController، لذلك تبقى حالة العالم كما هي.
+  void _setWorldExpanded(bool expanded) {
+    if (!mounted) return;
+    setState(() => _worldExpanded = expanded);
+    unawaited(SystemChrome.setEnabledSystemUIMode(
+      expanded ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    ));
+  }
 
   /// جلب دروس الجامعة من خادم Idrici (إنترنت). null عند الفشل.
   Future<String?> _fetchUniversityLessons(List<Map<String, dynamic>> needs) async {
@@ -160,6 +169,7 @@ class _HomeScreenState extends State<HomeScreen>
   void _exitWorld() {
     _world?.resetExpanded();
     _world?.deactivate();
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     if (mounted) {
       setState(() {
         _worldMode = false;
@@ -4769,10 +4779,25 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   @override
+  void dispose() {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
 
-    return Scaffold(
+    return PopScope<void>(
+      canPop: !_worldExpanded,
+      onPopInvoked: (didPop) {
+        // زر الرجوع في Android يصغّر العالم أولاً ولا يغادر التطبيق.
+        if (!didPop && _worldExpanded) {
+          _world?.resetExpanded();
+          _setWorldExpanded(false);
+        }
+      },
+      child: Scaffold(
       key: _scaffoldKey,
       backgroundColor: IdriciColors.bg,
       drawer: _buildConversationsDrawer(),
@@ -4795,8 +4820,23 @@ class _HomeScreenState extends State<HomeScreen>
           unawaited(_refreshLearningSettings());
         }
       },
-      appBar: _buildTopBar(),
-      body: SafeArea(
+      appBar: _worldExpanded ? null : _buildTopBar(),
+      body: _worldExpanded
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_worldMode && _world != null)
+                  WorldView(controller: _world!)
+                else
+                  const SizedBox.expand(),
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: SafeArea(child: _buildWorldExitButton()),
+                ),
+              ],
+            )
+          : SafeArea(
         child: LayoutBuilder(
           builder: (context, box) {
             return Column(
@@ -4834,6 +4874,7 @@ class _HomeScreenState extends State<HomeScreen>
             );
           },
         ),
+      ),
       ),
     );
   }
