@@ -53,12 +53,17 @@ class LocalAnswerEngine {
     this.math = const MathLogicAdapter(),
     this.decoder = const IdrisiDecoder(),
     this.templateWords,
+    this.acceptAllGeneratedText = true,
   });
 
   /// كلمات القوالب التي قد يولّدها النموذج دون نسخ (تأتي مع النموذج). عند توفرها
   /// يُرفض أي جواب فيه كلمة ليست منسوخة من الأدلة/السؤال/المحادثة ولا من هذه القائمة
   /// (يكشف النسخ الناقص لكلمات نادرة).
   final Set<String>? templateWords;
+
+  /// وضع تشخيص مؤقت: يعرض أي نص غير فارغ ولّده النموذج دون فحوص الرفض.
+  /// اجعله false لإعادة تفعيل فحوص التأسيس والجودة بعد انتهاء الاختبار.
+  final bool acceptAllGeneratedText;
 
   final IdrisiLm? model;
   final SubwordTokenizer? tokenizer;
@@ -110,6 +115,18 @@ class LocalAnswerEngine {
             intent: generationIntent, items: plan.toPromptItems(), history: recent, question: q);
         final ids = decoder.generate(m, prompt);
         final text = tok.decode(ids).trim();
+
+        // وضع التشخيص: لا نرفض النص بسبب التأسيس أو الصلة أو الطول أو التكرار.
+        // الغرض مشاهدة ما ينتجه النموذج فعلياً قبل أي مرشح. لا يعني ذلك أن الناتج صحيح.
+        if (acceptAllGeneratedText && text.isNotEmpty) {
+          return LocalAnswer(
+              text: text,
+              mode: LocalAnswerMode.neuralUnverified,
+              intent: generationIntent, evidence: plan.evidence,
+              linkCount: plan.linkCount,
+              notes: const ['وضع تشخيص: قُبل النص العصبي كما وُلّد دون فحوص رفض؛ صحة الناتج غير متحققة.']);
+        }
+
         final problem = _groundingProblem(text, plan, q, recent,
             allowUnverifiedGeneral: generalWithoutEvidence);
         if (problem == null) {
