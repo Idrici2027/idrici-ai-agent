@@ -174,9 +174,11 @@ void main() {
       expect(a.notes.join(' '), contains('غير متحققة'));
     });
 
-    test('السؤال العام الذي ينتج جواباً غير مرتبط لا يُقبل', () {
+    test('وضع التشخيص يقبل النص المولّد حتى إن لم يتقاطع مع السؤال', () {
       final a = engine.answer(question: 'ما عاصمة الجزائر؟', candidates: const []);
-      expect(a.mode, LocalAnswerMode.unknown);
+      expect(a.mode, LocalAnswerMode.neuralUnverified);
+      expect(a.text, isNotEmpty);
+      expect(a.notes.join(' '), contains('وضع تشخيص'));
     });
 
     test('دردشة', () {
