@@ -17,9 +17,9 @@
  * ذاكرة كل روبوت الخاصة لا تُنسخ إلى غيره؛ يُتبادل فقط ما وُسم `public: true`.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./world_layout.js'), require('./world_society.js'));
-  else root.WorldEngine = factory(root.WorldLayout, root.WorldSociety);
-})(typeof self !== 'undefined' ? self : this, function (L, Soc) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./world_layout.js'), require('./world_society.js'), require('./world_economy.js'), require('./world_lab.js'));
+  else root.WorldEngine = factory(root.WorldLayout, root.WorldSociety, root.WorldEconomy, root.WorldLab);
+})(typeof self !== 'undefined' ? self : this, function (L, Soc, Econ, Lab) {
   'use strict';
 
   var SCHEMA = 1;
@@ -123,6 +123,9 @@
     this.dayState = { lastDay: -1, lastHour: -1 };
     if (this.society.matchInProgress) { this.society.abortedMatches++; this.society.matchInProgress = null; this.societyDirty = true; }
     var self = this;
+    // بذور الشخصيات الحالية (اختيارية): تُستعمل لترحيل السجلات القديمة إلى الهوية الجديدة دون مسح بياناتها.
+    this.seedById = {};
+    (opts.seeds || []).forEach(function (sd) { if (sd && sd.id) self.seedById[sd.id] = sd; });
     (records || []).forEach(function (rec, i) { self._addRobot(rec, i); });
   }
 
@@ -167,6 +170,7 @@
     this.robots.push(r);
     this.byId[r.id] = r;
     Soc.Society.ensureAgent(this, rec);
+    Econ.ensure(this, rec);
     this._place(r);
     return r;
   };
@@ -832,14 +836,53 @@
       [b, this._line(b, 'talk', ctx), 'talk'],
       [a, this._line(a, 'farewell', ctx), 'farewell']
     ];
-    var inter = { a: a.id, b: b.id, ctx: ctx, script: script, idx: 0, t: 0, started: false };
+    var inter = { a: a.id, b: b.id, ctx: ctx, script: script, idx: 0, t: 0, started: false, source: 'local' };
     a.inter = inter; b.inter = inter;
+    this._requestDialogue(a, b, inter); // حوار من الخادم يحل محل الجمل المحلية إن وصل في الوقت المناسب
     a.pose = b.pose = 'talk'; a.poseY = b.poseY = 0;
     a.targetHeading = Math.atan2(b.x - a.x, b.z - a.z);
     b.targetHeading = Math.atan2(a.x - b.x, a.z - b.z);
     this.stats.interactions++;
     this._emit('interact_start', { a: a.id, b: b.id, place: ctx });
     this._log(a, 'meet', b.id, ctx); this._log(b, 'meet', a.id, ctx);
+  };
+
+  /* ------------------------------------------------------------------ حوار الخادم (اختياري) */
+  var DLG = { PAIR_COOLDOWN: 360, DAILY_CAP: 40, OFFLINE_BACKOFF: 180, MAX_TURNS: 6 };
+  function relWord(rel) { if (!rel) return 'غريبان'; return rel.affinity > 0.5 ? 'صديقان مقرّبان' : rel.affinity > 0.2 ? 'متعارفان بودّ' : rel.familiarity > 0.3 ? 'متعارفان' : 'تعارفا حديثاً'; }
+  World.prototype._dlgSide = function (r, other) {
+    var rec = r.rec, P = rec.profile || {};
+    return { id: r.id, name: rec.identity.fullNameAr, specialty: rec.identity.specialty, personality: rec.personality.summary, style: rec.personality.speechStyle,
+      mood: rec.state.mood > 0.7 ? 'مرتاح' : rec.state.mood < 0.4 ? 'متعب' : 'عادي', interests: (P.interests || []).slice(0, 4),
+      knows: (rec.knowledge || []).filter(function (k) { return k.public && k.status !== 'disabled'; }).slice(-6).map(function (k) { return k.topic + ': ' + k.text; }) }; // معارف عامة فقط — لا ذكريات خاصة ولا أسرار
+  };
+  World.prototype._requestDialogue = function (a, b, inter) {
+    if (!this.dialogueHost) return;
+    var now = this.clock.minutes, day = Math.floor(now / 1440); this._dlg = this._dlg || { pending: null, day: -1, n: 0, pair: {}, offlineUntil: 0, seq: 0 };
+    var d = this._dlg;
+    if (d.pending || now < d.offlineUntil) return;
+    if (d.day !== day) { d.day = day; d.n = 0; } if (d.n >= DLG.DAILY_CAP) return;
+    var key = a.id < b.id ? a.id + '|' + b.id : b.id + '|' + a.id; if (d.pair[key] != null && now - d.pair[key] < DLG.PAIR_COOLDOWN) return;
+    var last = null; (a.rec.memory.private || []).forEach(function (m) { if (m.kind === 'chat' && m.with && m.with.indexOf(b.id) >= 0) last = m.text; });
+    var id = 'd' + (++d.seq) + '_' + Math.floor(now);
+    d.pending = { id: id, inter: inter, at: now }; d.n++; d.pair[key] = now; inter.dlgId = id;
+    this._emit('dialogue_request', { id: a.id, request: { dialogueId: id, turns: DLG.MAX_TURNS, a: this._dlgSide(a, b), b: this._dlgSide(b, a),
+      context: { place: { univ: 'الجامعة', market: 'السوق', stadium: 'الملعب', street: 'الشارع' }[inter.ctx], time: Soc.util.clockStr(now), relation: relWord(a.rec.relations[b.id]), last: last },
+      recent: inter.script.map(function (l) { return l[1]; }) } });
+  };
+  /** نتيجة الخادم: تستبدل ما تبقى من النص بجمل الحوار إن كان اللقاء ما زال في بدايته؛ وإلا تُهمل. الفشل يوقف الطلبات مؤقتاً. */
+  World.prototype.dialogueResult = function (res) {
+    var d = this._dlg; if (!d || !d.pending || !res || d.pending.id !== res.dialogueId) return false;
+    var inter = d.pending.inter; d.pending = null;
+    if (!res.ok || !res.lines || res.lines.length < 2) { d.offlineUntil = this.clock.minutes + DLG.OFFLINE_BACKOFF; return false; }
+    var a = this.byId[inter.a], b = this.byId[inter.b];
+    if (a.inter !== inter || inter.idx > 2) return false; // انتهى أو تقدّم كثيراً
+    var rest = res.lines.slice(0, DLG.MAX_TURNS).map(function (l) { return [l.who === 'a' ? a : b, String(l.text).slice(0, 240), 'talk', 'server']; });
+    inter.script = inter.script.slice(0, inter.idx).concat(rest, [[a, this._line(a, 'farewell', inter.ctx), 'farewell']]); inter.source = 'server';
+    var self = this;
+    if (res.learnedA) Soc.Mind.learnFact(this, a.rec, { topic: 'محادثة مع ' + b.rec.identity.nameAr, text: String(res.learnedA).slice(0, 200), public: false, from: b.id, trust: 'told', source: Soc.util.source('conversation', b.id) });
+    if (res.learnedB) Soc.Mind.learnFact(this, b.rec, { topic: 'محادثة مع ' + a.rec.identity.nameAr, text: String(res.learnedB).slice(0, 200), public: false, from: a.id, trust: 'told', source: Soc.util.source('conversation', a.id) });
+    this.stats.serverDialogues = (this.stats.serverDialogues || 0) + 1; return true;
   };
 
   World.prototype._stepInteraction = function (r, dt) {
@@ -979,6 +1022,7 @@
   /* ---------------------------------------------------------- society / match */
   World.prototype._finishStudy = function (r, st) {
     var rf = function () { return rnd(r.rng); };
+    Lab.onUniVisit(this, r); // مخبر الأبحاث: خطوة واحدة بالأكثر عند كل زيارة للجامعة (إن حان موعدها وتوفر الخادم)
     var out = Soc.Uni.session(this, this.society, r.rec, rf);
     if (out && out.kind !== 'waiting' && st && st.minutes >= 85) { var o2 = Soc.Uni.session(this, this.society, r.rec, rf); if (o2 && o2.kind !== 'waiting') this._emit('study', { id: r.id, result: o2.kind, score: o2.score, passed: o2.passed }); }
     if (!out || out.kind === 'waiting') return;
@@ -996,7 +1040,7 @@
   World.prototype._societyTick = function (dt) {
     var day = this.dayNumber(), hr = Math.floor(this.clock.minutes / 60), self = this;
     if (day !== this.dayState.lastDay) { this.dayState.lastDay = day; Soc.Market.daily(this, this.society, day); this.societyDirty = true; this.markAllDirty(); }
-    if (hr !== this.dayState.lastHour) { this.dayState.lastHour = hr; this.robots.forEach(function (r) { Soc.Society.updateGoals(self, self.society, r.rec); }); }
+    if (hr !== this.dayState.lastHour) { this.dayState.lastHour = hr; this.robots.forEach(function (r) { Soc.Society.updateGoals(self, self.society, r.rec); }); Econ.payrollTick(this).forEach(function (id) { self.dirty[id] = true; }); }
     if (!this.match && this.hour() >= this.matchHour && this.hour() < 20 && this.society.lastScheduledDay < day && this._open('stadium', 0.5)) {
       this.society.lastScheduledDay = day; this.societyDirty = true; this.startMatch({ trigger: 'schedule' });
     }
@@ -1053,7 +1097,7 @@
     var P = L.places.stadium.pitch;
     var pitch = { x0: P.x0, x1: P.x1, z0: P.z0 + 0.4, z1: P.z1 - 0.4 }, starts = {};
     this.robots.forEach(function (r) { starts[r.id] = { x: clamp(r.x, pitch.x0 + 0.3, pitch.x1 - 0.3), z: clamp(r.z, pitch.z0 + 0.3, pitch.z1 - 0.3), out: !(r.x >= pitch.x0 && r.x <= pitch.x1 && r.z >= pitch.z0 && r.z <= pitch.z1) }; });
-    var sim = new Soc.Match.Sim({ seed: Soc.util.hashStr('match' + m.no + ':' + Math.floor(this.clock.minutes)), teams: teams, pitch: pitch, duration: 300, setup: 4, starts: starts });
+    var sim = new Soc.Match.Sim({ seed: Soc.util.hashStr('match' + m.no + ':' + Math.floor(this.clock.minutes)), teams: teams, pitch: pitch, duration: Soc.Match.DURATION, setup: 4, starts: starts });
     m.sim = sim; m.phase = 'play'; m.late = [];
     sim.players.forEach(function (p) {
       var r = self.byId[p.id]; if (!r) return;
@@ -1132,6 +1176,6 @@
 
   return {
     World: World, normalizeRecord: normalizeRecord, SCHEMA: SCHEMA, rnd: rnd, rngFrom: rngFrom,
-    pointInRect: pointInRect, OPEN: OPEN, layout: L, society: Soc
+    pointInRect: pointInRect, OPEN: OPEN, layout: L, society: Soc, economy: Econ, lab: Lab
   };
 });

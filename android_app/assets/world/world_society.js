@@ -4,7 +4,7 @@
  *   Mind    : عقل الوكيل (تسجيل/تمييز/استرجاع/إجابة/إدارة) فوق سجله هو فقط.
  *   Uni     : الجامعة (منهج، دروس، اختبارات، ترقّي، سجلات).
  *   Market  : السوق (محلات، مخزون، شراء، ميزانية، سجلات).
- *   Match   : مباراة 5×5 مدتها 5 دقائق فعلية (محاكاة + سجلات).
+ *   Match   : مباراة 5×5 مدتها دقيقتان (120 ثانية) فعليتان (محاكاة + سجلات).
  *   Society : سجلات المجتمع المشتركة + ترقية سجلات الوكلاء القديمة.
  *
  * صدق مهم: لا شيء هنا يدرّب أوزان نموذج عصبي. "التعلم" = تسجيل ذكريات ومعارف
@@ -322,7 +322,7 @@
     }
   };
   function goalsAr(n) { return n === 0 ? 'ولم أسجل' : n === 1 ? 'هدفاً واحداً' : n === 2 ? 'هدفين' : n <= 10 ? n + ' أهداف' : n + ' هدفاً'; }
-  var SKILL_AR = { football: 'كرة القدم', fitness: 'اللياقة', reading: 'القراءة', math: 'الرياضيات', trading: 'التجارة', negotiation: 'التفاوض', drawing: 'الرسم', observation: 'الملاحظة', cooking: 'الطبخ', patience: 'الصبر', conversation: 'المحادثة', humor: 'الدعابة', navigation: 'التنقل والخرائط', science: 'العلوم', analysis: 'التحليل', gaming: 'الألعاب', learning: 'التعلّم', programming: 'البرمجة' };
+  var SKILL_AR = { football: 'كرة القدم', fitness: 'اللياقة', reading: 'القراءة', math: 'الرياضيات', trading: 'التجارة', negotiation: 'التفاوض', drawing: 'الرسم', observation: 'الملاحظة', cooking: 'الطبخ', patience: 'الصبر', conversation: 'المحادثة', humor: 'الدعابة', navigation: 'التنقل والخرائط', science: 'العلوم', analysis: 'التحليل', gaming: 'الألعاب', learning: 'التعلّم', programming: 'البرمجة', finance: 'المالية الرقمية', appdev: 'تطوير التطبيقات', writing: 'الكتابة والتأليف', security: 'الأمن السيبراني', entrepreneurship: 'ريادة الأعمال' };
 
   /* ===================================================================== */
   /*                               UNIVERSITY                              */
@@ -555,12 +555,7 @@
           it.soldToday = 0;
         });
       });
-      (world ? world.robots : []).forEach(function (r) {
-        var P = r.rec.profile; if (!P || !r.rec.wallet) return;
-        r.rec.wallet.balance = round(r.rec.wallet.balance + P.allowance, 1);
-        r.rec.wallet.log.push({ t: round(world.clock.minutes, 1), day: day, type: 'income', amount: P.allowance, note: 'مصروف يومي' });
-        while (r.rec.wallet.log.length > 500) r.rec.wallet.log.shift();
-      });
+      // المصروف اليومي القديم أُلغي: الدخل الآن راتب شهري بمعرّف صرف فريد (world_economy.js). الرصيد الابتدائي (allowance×2) يبقى.
     },
     chooseShop: function (world, society, rec, rnd) {
       var m = Market.init(society), likes = C.SHOP_LIKES[rec.id] || {}, needs = (rec.state && rec.state.needs) || {}, ws = [];
@@ -637,10 +632,15 @@
   };
   var TEAM_COLORS = [['#d9382e', 'الأحمر'], ['#2a62c9', 'الأزرق'], ['#f2c230', 'الأصفر'], ['#2fa84f', 'الأخضر'], ['#8e44ad', 'البنفسجي'], ['#f08a24', 'البرتقالي'], ['#f2f2f2', 'الأبيض'], ['#2b2b2b', 'الأسود']];
 
+  /* مدة المباراة بالثواني الحقيقية (زمن المحاكاة dt لا ساعة العالم الافتراضية ولا معدل الإطار). */
+  var MATCH_SECONDS = 120;
+
   function MatchSim(o) {
     var P = this.pitch = o.pitch || { x0: 18, x1: 36, z0: 28.5, z1: 40 };
     this.cz = (P.z0 + P.z1) / 2; this.gh = 1.65;
-    this.rnd = mkRng(o.seed || 1); this.dur = o.duration || 300; this.remaining = this.dur; this.elapsed = 0;
+    this.rnd = mkRng(o.seed || 1); this.dur = o.duration || MATCH_SECONDS; this.remaining = this.dur; this.elapsed = 0;
+    /* مباراة أقصر = إيقاع هجوم أسرع كي تبقى النتائج ذات معنى (المرجع: 300 ث). */
+    this.tempo = Math.max(1, 300 / this.dur);
     this.finished = false; this.freeze = 0; this.setup = o.setup || 0; this.events = [];
     this.teams = []; this.players = [];
     var self = this;
@@ -825,7 +825,7 @@
     var press = 9; this.players.forEach(function (q) { if (q.team !== o.team) press = Math.min(press, dist(q, o)); });
     if (o.think <= 0) {
       o.think = 0.3; var dg = Math.abs(gx - o.x), zoff = Math.abs(o.z - this.cz);
-      if (o.cd <= 0 && o.hold > 0.5 && dg < 5.8 && zoff < 3.6 && this.rnd() < 0.1 + 0.14 * o.sk) { this._shoot(o); return; }
+      if (o.cd <= 0 && o.hold > 0.5 && dg < 5.8 && zoff < 3.6 && this.rnd() < Math.min(0.9, (0.1 + 0.14 * o.sk) * this.tempo)) { this._shoot(o); return; }
       if (o.cd <= 0 && ((press < 1.6 && this.rnd() < 0.6) || (o.hold > 1.5 && this.rnd() < 0.5) || this.rnd() < 0.05)) { var t2 = this._passTarget(o); if (t2) { this._pass(o, t2); return; } }
       var avoid = 0; this.players.forEach(function (q) { if (q.team !== o.team && dist(q, o) < 3.2 && Math.abs(q.x - o.x) < 3) avoid += (o.z > q.z ? 1 : -1); });
       o.dest = { x: gx - dir * 1.2, z: clamp(this.cz + avoid * 2.2 + (o.z - this.cz) * 0.4, this.pitch.z0 + 1, this.pitch.z1 - 1) };
@@ -841,7 +841,7 @@
   MatchSim.prototype.clockStr = function () { var s = Math.ceil(this.remaining), m = Math.floor(s / 60), r = s % 60; return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r; };
 
   var Match = {
-    Sim: MatchSim, FORMATIONS: FORMATIONS,
+    Sim: MatchSim, FORMATIONS: FORMATIONS, DURATION: MATCH_SECONDS,
     footballSk: function (rec) { var s = Mind.skill(rec, 'football').level, e = ((rec.personality && rec.personality.traits) || {}).energy || 0.5; return clamp(0.12 + s * 0.78 + e * 0.1, 0.1, 1); },
     /** تقسيم عشرة وكلاء إلى فريقين متوازنين مع تنويع بين المباريات (بذرة = رقم المباراة). */
     buildTeams: function (robots, matchNo, seed) {
@@ -896,7 +896,8 @@
   /* ===================================================================== */
   /*                         SOCIETY — الحالة المشتركة                      */
   /* ===================================================================== */
-  var PROFESSION_WEIGHTS = { sports: { stadium_play: 1.8, stadium_watch: 1.3 }, biz: { market: 1.8 }, design: { observe: 1.5, stroll: 1.2 }, health: { market: 1.4, home_cook_eat: 1.4 }, media: { meet: 1.6 }, eng: { stroll: 1.5, observe: 1.2 }, sci: { univ: 1.3, observe: 1.2 }, games: { home_chill: 1.2, stadium_watch: 1.1 }, ai: { univ: 1.3 }, edu: { univ: 1.3, meet: 1.2 } };
+  var PROFESSION_WEIGHTS = { sports: { stadium_play: 1.8, stadium_watch: 1.3 }, biz: { market: 1.8 }, design: { observe: 1.5, stroll: 1.2 }, health: { market: 1.4, home_cook_eat: 1.4 }, media: { meet: 1.6 }, eng: { stroll: 1.5, observe: 1.2 }, sci: { univ: 1.3, observe: 1.2 }, games: { home_chill: 1.2, stadium_watch: 1.1 }, ai: { univ: 1.3 }, edu: { univ: 1.3, meet: 1.2 },
+    crypto: { univ: 1.2, market: 1.1 }, apps: { univ: 1.2, home_chill: 1.3 }, writing: { home_chill: 1.4, observe: 1.3, univ: 1.1 }, cyber: { univ: 1.3, home_chill: 1.2, observe: 1.2 }, startup: { market: 1.4, meet: 1.3 } };
 
   var Society = {
     CAP: CAP,
@@ -908,9 +909,74 @@
       Market.init(s);
       return s;
     },
+
+    /**
+     * ترحيل الهوية (إصدار C.IDENTITY_VERSION): يطبّق الاسم واللقب والعمر والتخصص وتاريخ الميلاد الخيالي
+     * ورقم البطاقة على أي سجل (جديد أو قديم) دون المساس بالمعرّف وhouseId وkeyId وisOwnerRobot والذكريات
+     * والعلاقات والخبرات. قابل لإعادة التنفيذ (idempotent): لا يضاعف شيئاً ولا يمسح شيئاً.
+     * السجلات القديمة (لها profile قبل الإصدار) تُدمج فيها أيضاً بيانات الشخصية من البذرة (إن وُصلت) بشكل إضافي.
+     */
+    migrateIdentity: function (world, rec) {
+      var D = C.IDENTITY[rec.id]; if (!D) return false;
+      var I = rec.identity = rec.identity || {};
+      var done = (I.identityVersion || 0) >= C.IDENTITY_VERSION;
+      var legacy = !done;
+      var seed = world && world.seedById ? world.seedById[rec.id] : null;
+      if (!done) {
+        if (I.nameAr && I.nameAr !== D.first) { I.formerNames = I.formerNames || []; if (I.formerNames.indexOf(I.nameAr) < 0) I.formerNames.push(I.nameAr); }
+        I.nameAr = D.first; I.firstNameAr = D.first; I.lastNameAr = D.last; I.surname = D.last; I.fullNameAr = D.fullName;
+        I.age = D.age; I.specialty = D.specialty; I.birthDate = D.birthDate; I.birthDateNote = 'تاريخ ميلاد خيالي مولَّد للعالم الافتراضي فقط وليس حقيقة شخصية';
+        I.cardNo = D.cardNo; I.cardIssued = C.CARD_ISSUED; I.identityVersion = C.IDENTITY_VERSION;
+      }
+      if (!legacy) return done ? false : true;
+      var P = C.PROFILES[rec.id], oldMajor = rec.profile ? rec.profile.major : null, at = nowIso();
+      // الملف التعريفي: يُحدَّث ما يخص الهوية فقط (المظهر والبدل والتاريخ يبقيان). سجل بلا profile يُنشأ له لاحقاً في ensureAgent.
+      if (rec.profile) {
+        ['surname', 'age', 'major', 'profession', 'specialty'].forEach(function (k) { rec.profile[k] = P[k]; });
+        rec.profile.interests = P.interests.slice(); rec.profile.hobbies = P.hobbies.slice();
+      }
+      if (rec.profile && rec.career) { rec.career.profession = P.profession; rec.career.specialty = P.specialty; rec.career.history = rec.career.history || []; rec.career.history.push({ at: at, t: world && world.clock ? round(world.clock.minutes, 1) : 0, event: 'تحديث الهوية: التخصص الجديد «' + P.specialty + '»' }); }
+      // الجامعة: إن تغيّر التخصص يُؤرشَف مسار الدراسة القديم كاملاً ولا يُحذف، ويبدأ مسار التخصص الجديد.
+      if (rec.univ && oldMajor && oldMajor !== P.major && (rec.univ.major || oldMajor) !== P.major) {
+        rec.univArchive = rec.univArchive || [];
+        rec.univArchive.push({ major: rec.univ.major || oldMajor, archivedAt: at, reason: 'identity_v' + C.IDENTITY_VERSION, univ: clone(rec.univ) });
+        rec.univ = null;
+      }
+      if (rec.profile) Uni.ensure(rec);
+      // الأحلام والأهداف والمعارف: إضافة فقط (بلا حذف)
+      rec.dreams = rec.dreams || [];
+      P.dreams.forEach(function (d, i) { if (!rec.dreams.some(function (x) { return norm(x.text) === norm(d); })) rec.dreams.push({ id: 'v2d' + i, text: d, at: at }); });
+      rec.goals = rec.goals || [];
+      P.goals.forEach(function (g, i) {
+        if (rec.goals.some(function (x) { return norm(x.text) === norm(g[0]); })) return;
+        rec.goals.push({ id: 'v2p' + i, text: g[0], progress: 0, steps: g[1].slice(), kind: i === 0 ? 'study' : 'skill', skill: C.MAJORS[P.major].skill, milestones: [] });
+      });
+      if (rec.profile) rec.goalsSeeded = true;
+      // الشخصية والروتين من البذرة الجديدة إن وُجدت (تضاف المهارات والمعارف ولا تُستبدل)
+      if (seed) {
+        rec.personality = rec.personality || {};
+        ['summary', 'speechStyle', 'values'].forEach(function (k) { if (seed.personality && seed.personality[k] != null) rec.personality[k] = clone(seed.personality[k]); });
+        if (seed.personality && seed.personality.traits) rec.personality.traits = clone(seed.personality.traits);
+        rec.routine = rec.routine || {}; rec.routine.wakeHour = seed.routine.wakeHour; rec.routine.sleepHour = seed.routine.sleepHour; rec.routine.weights = clone(seed.routine.weights);
+        rec.weightsApplied = false;
+        rec.skills = rec.skills || [];
+        (seed.skills || []).forEach(function (sk) { if (!rec.skills.some(function (x) { return x.id === sk.id; })) rec.skills.push(clone(sk)); });
+        rec.knowledge = rec.knowledge || [];
+        (seed.knowledge || []).forEach(function (k) { if (!rec.knowledge.some(function (x) { return x.id === k.id; })) rec.knowledge.push(clone(k)); });
+        if (seed.dialogue) rec.dialogue = clone(seed.dialogue);
+      } else if (rec.routine && rec.routine.weights && rec.weightsApplied) {
+        var ow = PROFESSION_WEIGHTS[oldMajor] || {}; Object.keys(ow).forEach(function (k) { if (rec.routine.weights[k]) rec.routine.weights[k] = round(rec.routine.weights[k] / ow[k], 2); });
+        rec.weightsApplied = false;
+      }
+      // «مهنتي» القديمة تبقى محفوظة تاريخاً لكن تُعطَّل كي لا تتعارض مع الهوية الجديدة عند الاسترجاع
+      (rec.knowledge || []).forEach(function (k) { if (k.topic === 'مهنتي' && k.trust === 'identity' && k.status !== 'disabled') { k.status = 'disabled'; k.disabledReason = 'superseded_by_identity_v' + C.IDENTITY_VERSION; } });
+      rec.mind = rec.mind || {}; rec.mind.seeded = false; // تُسجَّل «مهنتي» الجديدة كمعرفة هوية
+      return true;
+    },
     /** ترقية سجل وكيل (قديم أو جديد) بلا حذف أي بيانات سابقة. */
     ensureAgent: function (world, rec) {
       var def = C.PROFILES[rec.id]; Mind.ensure(rec);
+      Society.migrateIdentity(world, rec);
       if (def && !rec.profile) {
         rec.profile = { surname: def.surname, age: def.age, major: def.major, profession: def.profession, specialty: def.specialty, interests: def.interests.slice(), hobbies: def.hobbies.slice(), look: clone(def.look), allowance: def.allowance, createdAt: nowIso() };
         rec.identity.surname = def.surname; rec.identity.fullNameAr = rec.identity.nameAr + ' ' + def.surname;

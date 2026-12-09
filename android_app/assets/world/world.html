@@ -75,6 +75,8 @@
 <script src="world_layout.js"></script>
 <script src="world_curriculum.js"></script>
 <script src="world_society.js"></script>
+<script src="world_economy.js"></script>
+<script src="world_lab.js"></script>
 <script src="world_engine.js"></script>
 <script src="world_render.js"></script>
 <script src="world_agents_ui.js"></script>
@@ -85,7 +87,7 @@
   function fail(t) { msg.style.display = 'flex'; msg.textContent = 'تعذّر تشغيل العالم الافتراضي: ' + t; post('error:' + t); }
   window.addEventListener('error', function (e) { post('error:js:' + (e && e.message)); });
   try {
-    if (!window.WorldLayout || !window.WorldSociety || !window.WorldEngine || !window.WorldRender) throw new Error('scripts');
+    if (!window.WorldLayout || !window.WorldSociety || !window.WorldEconomy || !window.WorldLab || !window.WorldEngine || !window.WorldRender) throw new Error('scripts');
     var app = window.WorldRender.create({ document: document, window: window, canvas: document.getElementById('gl'), bridge: post });
     var ui = null;
     try { ui = window.WorldAgentsUI.create({ document: document, bridge: post, getWorld: function () { var st = app._state(); return st && st.world; } }); } catch (e) { post('error:agents_ui:' + (e && e.message)); }

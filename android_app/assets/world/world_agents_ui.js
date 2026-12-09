@@ -4,12 +4,14 @@
  * كل ما يُعرض يُقرأ مباشرة من سجلات الوكلاء ومن society (لا بيانات تجميلية).
  * الإدارة (تعطيل/تفعيل/حذف) تمرّ عبر Mind.manage على سجل الوكيل نفسه.
  */
-(function (root, factory) { root.WorldAgentsUI = factory(root.WorldSociety, root.WorldCurriculum); })(typeof self !== 'undefined' ? self : this, function (Soc, C) {
+(function (root, factory) { root.WorldAgentsUI = factory(root.WorldSociety, root.WorldCurriculum, root.WorldEconomy, root.WorldLab); })(typeof self !== 'undefined' ? self : this, function (Soc, C, Econ, Lab) {
   'use strict';
   var Mind = Soc.Mind, Uni = Soc.Uni, util = Soc.util;
   var CSS = '#agp{position:absolute;inset:0;background:rgba(10,16,26,.97);color:#e9f1fb;display:none;flex-direction:column;pointer-events:auto;z-index:20;font-size:13.5px;direction:rtl}' +
     '#agp *{box-sizing:border-box}#agp .hd{display:flex;align-items:center;gap:8px;padding:10px 10px 8px;border-bottom:1px solid #fff2;flex:0 0 auto}' +
     '#agp .hd h2{margin:0;font-size:15px;flex:1}#agp .bd{flex:1;overflow:auto;padding:10px;-webkit-overflow-scrolling:touch}' +
+    '#agp .idc{background:linear-gradient(135deg,#1c3b5a,#17233a 60%,#10202f);border:1px solid #6fd0ff55;border-radius:16px;padding:12px;margin:0 0 8px;position:relative;overflow:hidden}#agp .idc .no{font-family:monospace;letter-spacing:1px;direction:ltr;text-align:left;opacity:.85}#agp .idc .fk{position:absolute;left:8px;top:6px;font-size:10px;opacity:.6}' +
+    '#agp .st{display:inline-block;border-radius:9px;padding:1px 8px;font-size:11px;background:#26344a;margin-inline-start:4px}#agp .st.ok{background:#1d5c43}#agp .st.warn{background:#6b5a1b}#agp .st.bad{background:#7d2b2b}' +
     '#agp button{font-family:inherit}#agp .b{border:0;border-radius:12px;padding:8px 12px;font-weight:700;font-size:12.5px;color:#e9f1fb;background:#26344a}' +
     '#agp .b.on{background:#2fb8a6;color:#04201c}#agp .b.red{background:#7d2b2b}#agp .row{position:static;inset:auto;display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;pointer-events:auto}' +
     '#agp .ag{display:flex;align-items:center;gap:10px;width:100%;background:#17233a;border:1px solid #fff1;border-radius:14px;padding:8px 10px;margin:0 0 7px;color:inherit;text-align:right}' +
@@ -38,6 +40,7 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + S + '" height="' + S + '" viewBox="0 -8 64 72"><circle cx="32" cy="32" r="34" fill="' + c + '" opacity=".25"/><rect x="14" y="48" width="36" height="16" rx="5" fill="' + c + '"/><rect x="14" y="14" width="36" height="32" rx="8" fill="#f3f6fa"/><rect x="18" y="22" width="28" height="18" rx="5" fill="#16202e"/><rect x="23" y="27" width="6" height="6" rx="1" fill="#74ffee"/><rect x="35" y="27" width="6" height="6" rx="1" fill="#74ffee"/>' + hair + acc + '</svg>';
   }
   function av(rec, size) { var d = document.createElement('span'); d.innerHTML = svgAvatar(rec, size); d.style.cssText = 'display:inline-flex;flex:0 0 auto'; return d; }
+  function durLabel(sec) { sec = Math.round(sec || 0); if (sec % 60 !== 0) return sec + ' ثانية'; var n = sec / 60; return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتان' : n + ' دقائق'; }
   function dayTime(t) { return 'اليوم ' + (util.dayOf(t) + 1) + ' · ' + util.clockStr(t); }
   var CAT_AR = { memory: 'ذكرى', knowledge: 'معرفة', experience: 'تجربة', word: 'كلمة', skill: 'مهارة' };
   var KIND_AR = { visit: 'زيارة مكان', meet: 'لقاء شخص', chat: 'محادثة', discovery: 'اكتشاف', lesson: 'درس', exam: 'اختبار', match: 'مباراة', purchase: 'تجربة سوق', work: 'عمل', goal: 'هدف', milestone: 'إنجاز', interest: 'اهتمام جديد' };
@@ -67,6 +70,10 @@
     function kv(k, v) { return h('div', { class: 'kv' }, [h('span', { text: k }), h('span', { text: v == null || v === '' ? '—' : String(v) })]); }
     function bar(p) { return h('div', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(Math.max(0, Math.min(1, p)) * 100) + '%' })]); }
     function nameOf(id) { var w = W(), r = w && w.byId[id]; return r ? r.rec.identity.nameAr : id; }
+    function fullOf(id) { var w = W(), r = w && w.byId[id]; return r ? (r.rec.identity.fullNameAr || r.rec.identity.nameAr) : id; }
+    function money(v) { return (Math.round((v || 0) * 10) / 10) + ' و.ع'; }
+    function dateAr(iso) { if (!iso) return '—'; var p = String(iso).split('-'); return p.length === 3 ? p[2] + ' / ' + p[1] + ' / ' + p[0] : iso; }
+    function sizeAr(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
 
     function openPanel() { open = true; root.style.display = 'flex'; showList(); bridge('ui:agents_open'); if (!timer) timer = setInterval(function () { if (open && live) live(); }, 1000); }
     function close() { open = false; root.style.display = 'none'; hideModal(); live = null; bridge('ui:agents_closed'); }
@@ -79,6 +86,9 @@
           h('button', { class: 'b', text: '🎓 سجلات الجامعة', on: { click: showUniversity } }),
           h('button', { class: 'b', text: '⚽ سجلات الملعب', on: { click: showStadium } }),
           h('button', { class: 'b', text: '🛒 سجلات السوق', on: { click: showMarket } }),
+          h('button', { class: 'b', text: '💰 الاقتصاد والرواتب', on: { click: showEconomy } }),
+          h('button', { class: 'b', text: '🔬 مخبر الأبحاث', on: { click: showLab } }),
+          h('button', { class: 'b', text: '📚 مكتبة الأعمال', on: { click: showLibrary } }),
           h('button', { class: 'b', text: '📒 السجل العام', on: { click: showCommunity } })]);
         bd.appendChild(row);
         var mb = h('div', { class: 'card' }); bd.appendChild(mb);
@@ -91,27 +101,35 @@
         paintMatch();
         w.robots.forEach(function (r) {
           var rec = r.rec, P = rec.profile || {};
-          bd.appendChild(h('button', { class: 'ag', on: { click: function () { showAgent(r.id, 'id'); } } }, [av(rec, 46), h('div', { style: 'flex:1' }, [h('b', { text: rec.identity.nameAr + (P.surname ? ' ' + P.surname : '') }), h('small', { text: (P.profession || '') + ' · ' + (P.age || '') + ' سنة' })])]));
+          bd.appendChild(h('button', { class: 'ag', on: { click: function () { showAgent(r.id, 'id'); } } }, [av(rec, 46), h('div', { style: 'flex:1' }, [h('b', { text: (rec.identity.fullNameAr || rec.identity.nameAr) + (P.surname ? ' ' + P.surname : '') }), h('small', { text: (P.profession || '') + ' · ' + (P.age || '') + ' سنة' })])]));
         });
       }, function () { /* تحديث بطاقة المباراة فقط */ });
     }
 
     /* ------------------------------------------------------------ صفحة وكيل */
-    var TABS = [['id', 'بطاقة الهوية'], ['mind', 'المخ'], ['rec', 'السجلات'], ['chat', 'محادثة']];
+    var TABS = [['id', 'بطاقة الهوية'], ['fin', 'المالية'], ['mind', 'المخ'], ['rec', 'السجلات'], ['chat', 'محادثة']];
     function showAgent(id, tab, opt) {
       var w = W(), r = w.byId[id], rec = r.rec, P = rec.profile || {};
-      screen(rec.identity.nameAr + (P.surname ? ' ' + P.surname : ''), showList, function (bd) {
+      screen(rec.identity.fullNameAr || (rec.identity.nameAr + (P.surname ? ' ' + P.surname : '')), showList, function (bd) {
         bd.appendChild(h('div', { class: 'row' }, TABS.map(function (t) { return h('button', { class: 'chip' + (t[0] === tab ? ' on' : ''), text: t[1], on: { click: function () { showAgent(id, t[0]); } } }); })));
-        if (tab === 'id') idTab(bd, r); else if (tab === 'mind') mindTab(bd, r, opt || {}); else if (tab === 'rec') recTab(bd, r, opt || {}); else chatTab(bd, r);
+        if (tab === 'id') idTab(bd, r); else if (tab === 'fin') finTab(bd, r); else if (tab === 'mind') mindTab(bd, r, opt || {}); else if (tab === 'rec') recTab(bd, r, opt || {}); else chatTab(bd, r);
       });
     }
     function idTab(bd, r) {
       var rec = r.rec, P = rec.profile || {}, w = W();
-      bd.appendChild(h('div', { class: 'card', style: 'text-align:center' }, [av(rec, 96), h('div', { style: 'font-size:17px;font-weight:800;margin-top:4px', text: rec.identity.nameAr + ' ' + (P.surname || '') }), h('div', { style: 'opacity:.7', text: rec.identity.name })]));
+      var I = rec.identity;
+      bd.appendChild(h('div', { class: 'idc' }, [h('span', { class: 'fk', text: 'بطاقة تعريف داخل العالم الافتراضي فقط — ليست وثيقة حقيقية' }),
+        h('div', { style: 'display:flex;gap:10px;align-items:center;margin-top:12px' }, [av(rec, 84), h('div', { style: 'flex:1' }, [
+          h('div', { style: 'font-size:18px;font-weight:800', text: I.fullNameAr || I.nameAr }),
+          h('div', { style: 'opacity:.8;margin-top:2px', text: 'التخصص: ' + (I.specialty || P.specialty || '—') }),
+          h('div', { class: 'no', style: 'margin-top:6px', text: I.cardNo || '—' })])]),
+        kv('الاسم', I.firstNameAr || I.nameAr), kv('اللقب', I.lastNameAr || P.surname), kv('العمر', (I.age || P.age) ? (I.age || P.age) + ' سنة' : ''), kv('تاريخ الميلاد (خيالي)', dateAr(I.birthDate)),
+        kv('تاريخ إصدار البطاقة', dateAr(I.cardIssued)), kv('المنزل', 'بيت ' + I.nameAr), kv('الرصيد', rec.wallet ? money(rec.wallet.balance) : ''),
+        I.formerNames && I.formerNames.length ? h('small', { style: 'opacity:.6', text: 'الاسم السابق في السجلات القديمة: ' + I.formerNames.join('، ') }) : null]));
       var c = h('div', { class: 'card' });
       var st = rec.univ && Uni.status(rec, w.society);
-      [['العمر', P.age ? P.age + ' سنة' : ''], ['المهنة', P.profession], ['التخصص', P.specialty], ['الشخصية', rec.personality.summary], ['طريقة الكلام', rec.personality.speechStyle], ['الاهتمامات', (P.interests || []).join('، ')], ['الهوايات', (P.hobbies || []).join('، ')],
-        ['الدراسة', st ? 'السنة ' + st.year + ' / الفصل ' + st.semester + (st.graduated ? ' (خريج)' : '') : ''], ['الميزانية', rec.wallet ? Math.round(rec.wallet.balance * 10) / 10 + ' عملة افتراضية' : ''], ['المنزل', 'بيت ' + rec.identity.nameAr]].forEach(function (x) { c.appendChild(kv(x[0], x[1])); });
+      [['المهنة', P.profession], ['الشخصية', rec.personality.summary], ['طريقة الكلام', rec.personality.speechStyle], ['الاهتمامات', (P.interests || []).join('، ')], ['الهوايات', (P.hobbies || []).join('، ')],
+        ['الدراسة', st ? 'السنة ' + st.year + ' / الفصل ' + st.semester + (st.graduated ? ' (خريج)' : '') : ''], ['الرصيد', rec.wallet ? money(rec.wallet.balance) : ''], ['المنزل', 'بيت ' + rec.identity.nameAr]].forEach(function (x) { c.appendChild(kv(x[0], x[1])); });
       bd.appendChild(c);
       var d = h('div', { class: 'card' }, [h('b', { text: '✨ الأحلام' })]); (rec.dreams || []).forEach(function (x) { d.appendChild(h('div', { text: '• ' + x.text })); }); bd.appendChild(d);
       var g = h('div', { class: 'card' }, [h('b', { text: '🎯 الأهداف (التقدم محسوب من الدراسة والمهارات)' })]);
@@ -272,7 +290,7 @@
       });
     }
     function matchDetail(m) {
-      var kids = [h('h3', { style: 'margin:0 0 6px', text: 'المباراة رقم ' + m.no }), h('div', { class: 'sc', text: m.teams[0].name + ' ' + m.score[0] + ' : ' + m.score[1] + ' ' + m.teams[1].name }), h('div', { style: 'text-align:center;opacity:.8;margin-bottom:6px', text: (m.winner ? 'الفائز: ' + m.winner : 'تعادل') + ' · ' + dayTime(m.t) + ' · ' + Math.round(m.duration / 60) + ' دقائق' })];
+      var kids = [h('h3', { style: 'margin:0 0 6px', text: 'المباراة رقم ' + m.no }), h('div', { class: 'sc', text: m.teams[0].name + ' ' + m.score[0] + ' : ' + m.score[1] + ' ' + m.teams[1].name }), h('div', { style: 'text-align:center;opacity:.8;margin-bottom:6px', text: (m.winner ? 'الفائز: ' + m.winner : 'تعادل') + ' · ' + dayTime(m.t) + ' · ' + durLabel(m.duration) })];
       m.teams.forEach(function (t) {
         kids.push(h('div', { style: 'margin-top:8px' }, [h('span', { class: 'dot', style: 'background:' + t.color }), h('b', { text: 'فريق ' + t.name })]));
         t.players.forEach(function (p) { var s = p.stats; kids.push(h('div', { class: 'kv' }, [h('span', { text: p.num + '. ' + p.name }), h('span', { text: (p.role === 'GK' ? 'حارس' : p.role === 'DF' ? 'مدافع' : p.role === 'MF' ? 'وسط' : 'مهاجم') + ' · أهداف ' + s.goals + ' · صناعة ' + s.assists + ' · تسديد ' + s.shots + ' · تمرير ' + s.passesOk + '/' + s.passes + ' · استخلاص ' + s.tackles + (p.role === 'GK' ? ' · تصدٍّ ' + s.saves : '') })])); });
@@ -309,6 +327,95 @@
         feed.sort(function (a, b) { return b[0] - a[0]; }); feed.slice(0, 150).forEach(function (f) { bd.appendChild(h('div', { class: 'it' }, [h('div', { text: f[1] }), h('small', { text: dayTime(f[0]) })])); });
         if (!feed.length) bd.appendChild(h('div', { class: 'card', text: 'لم يحدث شيء بعد.' }));
       });
+    }
+
+    /* ------------------------------------------------------------ المالية */
+    function finTab(bd, r) {
+      var w = W(), rec = r.rec, sm = Econ.summary(w, rec);
+      bd.appendChild(h('div', { class: 'card' }, [h('b', { text: '💰 المالية — ' + sm.currency.nameAr }), h('small', { style: 'display:block;opacity:.7;margin:2px 0 6px', text: sm.currency.note }),
+        kv('الرصيد المتاح (معيشة)', money(sm.balance)), kv('الراتب الشهري', money(sm.salary)), kv('ميزانية العمل', money(sm.budgets.work)), kv('ميزانية البحث', money(sm.budgets.research)), kv('الادخار', money(sm.savings)),
+        kv('آخر راتب مصروف', sm.lastPaid || 'لم يُصرف بعد'), kv('الراتب التالي', sm.nextPay.period + ' بعد ' + sm.nextPay.inWorldDays + ' يوم عالم (≈ ' + sm.nextPay.approxRealHours + ' ساعة تشغيل فعلي)'),
+        h('small', { style: 'opacity:.65;display:block;margin-top:4px', text: 'الزمن يتقدم فقط والعالم مفتوح. توزيع الراتب: 50٪ معيشة، 20٪ عمل، 20٪ بحث، 10٪ ادخار.' })]));
+      bd.appendChild(h('div', { class: 'card' }, [h('b', { text: 'هذا الشهر (' + sm.period.id + ')' }), kv('الدخل', money(sm.thisMonth.income)), kv('المصروف', money(sm.thisMonth.expense))].concat(Object.keys(sm.thisMonth.byCat || {}).map(function (k) { return kv(' · ' + (Econ.CAT_AR[k] || k), money(sm.thisMonth.byCat[k])); }))));
+      var months = Object.keys(rec.econ.monthly).sort().reverse();
+      if (months.length > 1) bd.appendChild(h('div', { class: 'card' }, [h('b', { text: 'ملخص الأشهر (محفوظ دائماً)' })].concat(months.map(function (m) { var x = rec.econ.monthly[m]; return kv(m, 'دخل ' + money(x.income) + ' · مصروف ' + money(x.expense)); }))));
+      bd.appendChild(h('div', { style: 'margin:8px 0 4px' }, [h('b', { text: 'سجل العمليات' })]));
+      Econ.statement(rec, 80).forEach(function (x) { bd.appendChild(h('div', { class: 'it' }, [h('div', { text: (x.type === 'income' ? '＋ ' : '－ ') + money(x.amount) + ' — ' + x.note }), h('small', { text: dayTime(x.t) + ' · ' + (Econ.CAT_AR[x.cat] || x.cat) })])); });
+    }
+    function showEconomy() {
+      screen('💰 اقتصاد العالم', showList, function (bd) {
+        var w = W(); bd.appendChild(h('div', { class: 'card' }, [h('b', { text: Econ.CURRENCY.nameAr + ' (' + Econ.CURRENCY.symbol + ')' }), h('small', { style: 'display:block;opacity:.75;margin-top:3px', text: Econ.CURRENCY.note + ' التقويم: 12 شهراً × 30 يوماً من 2026-12؛ الراتب يُصرف مرة لكل وكيل في كل شهر عالم عند 09:00.' })]));
+        w.robots.forEach(function (r) { var sm = Econ.summary(w, r.rec); bd.appendChild(h('button', { class: 'ag', on: { click: function () { showAgent(r.id, 'fin'); } } }, [av(r.rec, 40), h('div', { style: 'flex:1' }, [h('b', { text: fullOf(r.id) }), h('small', { text: 'رصيد ' + money(sm.balance) + ' · راتب ' + money(sm.salary) + ' · ادخار ' + money(sm.savings) + ' · بحث ' + money(sm.budgets.research) })])])); });
+      });
+    }
+
+    /* ------------------------------------------------------ مخبر الأبحاث والمكتبة */
+    var libF = { agent: '', status: '', ext: '', q: '' };
+    function stBadge(w) { var c = w.status === 'done' ? 'ok' : (w.status === 'failed' || w.status === 'stopped') ? 'bad' : 'warn'; return h('span', { class: 'st ' + c, text: Lab.STATUS_AR[w.status] || w.status }); }
+    function showLab() {
+      screen('🔬 مخبر الأبحاث', showList, function (bd) {
+        var w = W(), v = Lab.view(w);
+        bd.appendChild(h('div', { class: 'card' }, [h('b', { text: 'كيف يعمل؟' }), h('small', { style: 'display:block;opacity:.8;line-height:1.6;margin-top:3px', text: 'يعمل الوكيل على مشروعه خطوة واحدة في كل زيارة للجامعة (رصد ← اقتراح ← بحث ← خطة ← تطوير ← مراجعة ← ملف ← دروس) بينما العالم مفتوح. كتابة المحتوى وتوليد الملفات يتمّان في خادم Idrici؛ بدون اتصال تبقى المرحلة «بانتظار الخادم» ولا يُختلق شيء.' }), kv('الخادم', v.hostAvailable ? 'مُهيّأ (النجاح الفعلي يظهر في سجل كل مشروع)' : 'غير مُهيّأ')]));
+        bd.appendChild(h('div', { class: 'row' }, [h('button', { class: 'b on', text: '📚 مكتبة الأعمال (' + v.library.length + ')', on: { click: function () { showLibrary(); } } })]));
+        v.agents.forEach(function (a) {
+          var card = h('div', { class: 'card' }, [h('b', { text: a.name + ' — ' + a.specialty })]);
+          if (!a.active) card.appendChild(h('div', { style: 'opacity:.7;margin-top:4px', text: 'لا مشروع نشط الآن؛ يبدأ مشروعاً عند زيارته الجامعة التالية. أنجز ' + a.stats.done + ' · فشل ' + a.stats.failed }));
+          else { var x = a.active;
+            card.appendChild(h('div', { style: 'margin-top:4px', text: x.title + ' · ' + x.kindAr })); card.appendChild(bar(x.progress));
+            card.appendChild(kv('المرحلة', x.stageAr + (x.pending ? ' — بانتظار رد الخادم…' : '')));
+            card.appendChild(kv('آخر تنفيذ', x.lastRun != null ? dayTime(x.lastRun) : 'لم يبدأ بعد')); card.appendChild(kv('التالي', x.nextInMin > 0 ? 'بعد ≈ ' + x.nextInMin + ' دقيقة عالم (عند زيارة الجامعة)' : 'عند زيارته الجامعة'));
+            if (x.blocked) card.appendChild(h('small', { style: 'color:#ffcf7a;display:block', text: { waiting_server: 'بانتظار الخادم/الاتصال', budget: 'ميزانية البحث/العمل لا تكفي الآن', daily_cap: 'بلغ حد الطلبات اليومي', global_cap: 'بانتظار دور في الطابور' }[x.blocked] || x.blocked }));
+            if (x.error) card.appendChild(h('small', { style: 'color:#ff9a9a;display:block', text: 'آخر خطأ: ' + x.error.reason + (x.error.detail ? ' — ' + x.error.detail : '') })); }
+          bd.appendChild(card);
+        });
+        bd.appendChild(h('div', { style: 'margin:8px 0 4px' }, [h('b', { text: 'سجل المخبر' })]));
+        v.log.slice().reverse().forEach(function (x) { bd.appendChild(h('div', { class: 'it' }, [h('div', { text: (x.agent ? nameOf(x.agent) + ': ' : '') + x.text }), h('small', { text: dayTime(x.t) })])); });
+      });
+    }
+    function showLibrary() {
+      screen('📚 مكتبة الأعمال', showLab, function (bd) {
+        var w = W(), box = h('div');
+        var q = h('input', { type: 'text', placeholder: 'ابحث في العناوين والأوصاف…' }); q.value = libF.q;
+        var selA = h('select', {}, [h('option', { value: '', text: 'كل الوكلاء' })].concat(w.robots.map(function (r) { return h('option', { value: r.id, text: fullOf(r.id) }); }))); selA.value = libF.agent;
+        var selS = h('select', {}, [['', 'كل الحالات']].concat(Object.keys(Lab.STATUS_AR).map(function (k) { return [k, Lab.STATUS_AR[k]]; })).map(function (x) { return h('option', { value: x[0], text: x[1] }); })); selS.value = libF.status;
+        var selE = h('select', {}, [['', 'كل الملفات'], ['pdf', 'PDF'], ['png', 'صورة PNG'], ['jpg', 'صورة JPG'], ['zip', 'ZIP'], ['md', 'نص MD']].map(function (x) { return h('option', { value: x[0], text: x[1] }); })); selE.value = libF.ext;
+        [q, selA, selS, selE].forEach(function (el) { el.style.cssText = 'width:100%;margin:3px 0;padding:8px;border-radius:10px;border:1px solid #fff2;background:#10192a;color:inherit;font-family:inherit'; bd.appendChild(el); }); bd.appendChild(box);
+        function paint() {
+          libF = { agent: selA.value, status: selS.value, ext: selE.value, q: q.value }; clear(box);
+          var list = Lab.filter(w, { agent: libF.agent, status: libF.status, ext: libF.ext, search: libF.q });
+          box.appendChild(h('small', { style: 'opacity:.7', text: list.length + ' عمل' }));
+          if (!list.length) box.appendChild(h('div', { class: 'card', style: 'opacity:.75', text: 'لا أعمال بعد. تظهر هنا عندما يقترح الوكلاء مشاريعهم وينجزونها (يتطلب خادم Idrici).' }));
+          list.forEach(function (x) { box.appendChild(h('button', { class: 'it', on: { click: function () { workDetail(x.id); } } }, [h('div', {}, [h('b', { text: (x.title || '(قيد الاقتراح)') + (x.version > 1 ? ' — إصدار ' + x.version : '') }), stBadge(x)]), h('small', { text: fullOf(x.agentId) + ' · ' + x.kindAr + ' · ' + dayTime(x.createdAt) })])); });
+        }
+        [q, selA, selS, selE].forEach(function (el) { el.addEventListener(el === q ? 'input' : 'change', paint); }); paint();
+      });
+    }
+    function workDetail(id) {
+      var w = W(), x = Lab.byId(w, id); if (!x) return; var kids = [];
+      kids.push(h('h3', { style: 'margin:0 0 6px', text: (x.title || '(قيد الاقتراح)') + (x.version > 1 ? ' — إصدار ' + x.version : '') }));
+      kids.push(h('div', { style: 'margin-bottom:6px;line-height:1.6', text: x.description || 'لم يُقترح موضوع بعد.' }));
+      [['الوكيل', fullOf(x.agentId) + ' — ' + x.specialty], ['النوع', x.kindAr + (x.field ? ' · ' + x.field : '')], ['الحالة', (Lab.STATUS_AR[x.status] || x.status) + ' · المرحلة: ' + x.stage + ' · ' + Math.round(x.progress * 100) + '٪'],
+        ['حالة المنتج', Lab.STATE_AR[x.productState] || x.productState], ['بدأ', dayTime(x.startedAt)], ['انتهى', x.finishedAt != null ? dayTime(x.finishedAt) : '—'],
+        ['التشابه مع أعماله', x.similarity ? x.similarity.decision + ' (' + x.similarity.score + ')' + (x.similarity.differsFrom ? ' — ' + x.similarity.differsFrom : '') : '—'],
+        ['المراجعة', x.review ? 'درجة ' + Math.round(x.review.score * 100) + '٪' + (x.review.notes.length ? ' — ' + x.review.notes.join('، ') : '') : '—'],
+        ['مصدر المحتوى', x.origin || '—']].forEach(function (p) { kids.push(kv(p[0], p[1])); });
+      if (x.apk) kids.push(kv('APK', x.apk.built ? 'مبني' : 'غير مبني — ' + x.apk.reason));
+      if (x.notes) kids.push(h('small', { style: 'display:block;opacity:.75;margin:4px 0', text: x.notes }));
+      var sg = h('div', { style: 'margin-top:6px' }, [h('b', { text: 'المصادر (' + ({ none: 'لم تُجمع', unverified: 'غير متحقق منها', partly_verified: 'بعضها متحقق', verified: 'متحقق من وجودها' }[x.sourcesStatus] || x.sourcesStatus) + ')' })]);
+      if (!x.sources.length) sg.appendChild(h('small', { style: 'display:block;opacity:.7', text: x.status === 'done' ? 'لا مصادر موثقة: يُعامل العمل كمسودة غير موثقة.' : 'لم تُجمع بعد.' }));
+      x.sources.forEach(function (s) { sg.appendChild(h('small', { style: 'display:block;opacity:.85;margin-top:2px', text: '• ' + s.title + (s.author ? ' — ' + s.author : '') + (s.publishedAt ? ' (' + s.publishedAt + ')' : '') + ' · ' + s.url + ' · اطّلع: ' + (s.accessedAt || '—') + ' · ' + (s.verified ? 'موجود فعلاً' : 'غير متحقق') })); }); kids.push(sg);
+      if (x.lessons && x.lessons.length) kids.push(h('div', { style: 'margin-top:6px' }, [h('b', { text: 'الدروس المستفادة' })].concat(x.lessons.map(function (l) { return h('small', { style: 'display:block', text: '• ' + l }); }))));
+      var vs = Lab.versionsOf(w, x.id); if (vs.length > 1) kids.push(h('div', { style: 'margin-top:6px' }, [h('b', { text: 'الإصدارات (كلها محفوظة)' })].concat(vs.map(function (o) { return h('button', { class: 'chip', text: 'v' + o.version + (o.id === x.id ? ' ◀' : ''), on: { click: function () { workDetail(o.id); } } }); }))));
+      var files = x.files && x.files.length ? x.files : (x.file ? [x.file] : []);
+      var fr = h('div', { class: 'row', style: 'margin-top:8px' });
+      files.forEach(function (f) { fr.appendChild(h('button', { class: 'b on', text: '📄 فتح ' + f.ext.toUpperCase() + (f.role && f.role !== 'main' ? ' (' + f.role + ')' : '') + ' · ' + sizeAr(f.size), on: { click: function () { bridge('libopen:' + f.path); } } })); });
+      if (!files.length) fr.appendChild(h('small', { style: 'opacity:.7', text: 'لا ملف بعد — يظهر زر الفتح فقط بعد إنشاء ملف صالح والتحقق منه.' }));
+      kids.push(fr);
+      var ctl = h('div', { class: 'row' });
+      if (x.status !== 'done' && x.status !== 'stopped' && x.status !== 'failed') ctl.appendChild(h('button', { class: 'b red', text: 'إيقاف المشروع', on: { click: function () { Lab.stop(w, x.id); hideModal(); showLibrary(); } } }));
+      if (x.status === 'stopped' || x.status === 'failed') ctl.appendChild(h('button', { class: 'b', text: 'استئناف من آخر مرحلة', on: { click: function () { var ok = Lab.resume(w, x.id); hideModal(); if (!ok) notify('لا يمكن الاستئناف: لدى الوكيل مشروع نشط آخر.'); else showLibrary(); } } }));
+      ctl.appendChild(h('button', { class: 'b', text: 'إغلاق', on: { click: hideModal } })); kids.push(ctl);
+      showModal(kids);
     }
 
     function notify(t) { showModal([h('div', { style: 'line-height:1.6', text: t }), h('div', { class: 'row' }, [h('button', { class: 'b', text: 'حسناً', on: { click: hideModal } })])]); }

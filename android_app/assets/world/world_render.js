@@ -236,8 +236,14 @@
     }
     function load(payload) {
       var recs = payload.records || [];
-      world = new E.World(recs, { minutesPerSecond: payload.minutesPerSecond || 1.2, startMinutes: payload.clockMinutes, society: payload.society || null });
+      world = new E.World(recs, { minutesPerSecond: payload.minutesPerSecond || 1.2, startMinutes: payload.clockMinutes, society: payload.society || null, seeds: payload.seeds || null });
       mindQ = [];
+      // مخبر الأبحاث والحوار: الخادم يكتب المحتوى؛ Flutter يتصل به ويحفظ الملفات ويرجع النتيجة (labResult/dialogueResult).
+      world.labHost = true; world.dialogueHost = true;
+      world.on(function (e) {
+        if (e.type === 'lab_request') bridge('lab:' + JSON.stringify(e.request));
+        else if (e.type === 'dialogue_request') bridge('dlg:' + JSON.stringify(e.request));
+      });
       world.on(function (e) { if (e.type === 'mind' && e.id === 'nemo') mindQ.push({ op: e.op, kind: e.kind, item: e.item }); });
       queueNemoAll();
       world.robots.forEach(function (r) {
@@ -658,6 +664,10 @@
       setExpanded: function (v) { expanded = !!v; if (hud.bExp) hud.bExp.style.display = expanded ? 'none' : ''; if (hud.bCol) hud.bCol.style.display = expanded ? '' : 'none'; },
       importLessons: function (json) { if (!world) return 0; var n = E.society.Uni.importLessons(world.society, typeof json === 'string' ? JSON.parse(json) : json); world.societyDirty = true; return n; },
       startMatch: function () { return world ? world.startMatch({ trigger: 'manual' }) : null; },
+      labResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world) { var out = E.lab.applyResult(world, r); world.societyDirty = true; return JSON.stringify(out); } } catch (e) { bridge('error:lab:' + (e && e.message)); } return '{}'; },
+      dialogueResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world && world.dialogueResult) world.dialogueResult(r); } catch (e) { bridge('error:dlg:' + (e && e.message)); } },
+      openFile: function (rel) { bridge('libopen:' + rel); },
+      labView: function () { return world ? E.lab.view(world) : null; },
       flushMind: flushMind,
       _state: function () { return { world: world, cam: cam, selected: selected }; },
       _pick: pick
