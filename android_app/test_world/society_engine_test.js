@@ -29,7 +29,7 @@ console.log('   matches:', ms.length, 'univLog:', soc.univLog.length, 'marketLog
 ok(maxBadNaN === 0 && trespass === 0, 'لا NaN ولا تعدٍّ على المنازل أثناء المجتمع');
 ok(ms.length >= 2, 'جرت مباريات مجدولة يومياً: ' + ms.length);
 ok(evs.some(e => e.type === 'match_call') && sawGather, 'مرحلة الاستدعاء إلى الملعب');
-ok(ms.every(m => m.teams[0].players.length === 5 && m.teams[1].players.length === 5 && m.duration === 300), 'كل مباراة 5×5 ومدتها 300 ثانية');
+ok(ms.every(m => m.teams[0].players.length === 5 && m.teams[1].players.length === 5 && m.duration === 120), 'كل مباراة 5×5 ومدتها 120 ثانية (دقيقتان)');
 ok(ms.every(m => m.teams[0].color !== m.teams[1].color), 'لون مختلف لكل فريق');
 ok(ms.length < 2 || JSON.stringify(ms[0].teams.map(t => t.name + t.players.map(p => p.id).join())) !== JSON.stringify(ms[1].teams.map(t => t.name + t.players.map(p => p.id).join())), 'تشكيل الفرق/الألوان يتغير بين المباريات');
 ok(sawClock.has('05:00') || sawClock.has('04:59'), 'العداد يبدأ من 05:00 تقريباً'); ok(sawClock.has('00:00'), 'العداد ينتهي عند 00:00');

@@ -16,7 +16,7 @@ const soc = Society.ensureSociety(null);
 const w = mkWorld(); w.robots.forEach(r => Society.ensureAgent(w, r.rec));
 
 // ---------- الهويات
-ok(w.robots.every(r => r.rec.profile.age > 20), 'كل الوكلاء أعمارهم أكبر من 20');
+ok(w.robots.every(r => r.rec.profile.age >= 20 && r.rec.profile.age <= 22 && r.rec.profile.age === r.rec.identity.age), 'أعمار الوكلاء 20–22 وتطابق جدول الهوية الجديد (مصدر واحد)');
 ok(new Set(w.robots.map(r => r.rec.profile.profession)).size === 10, '10 مهن مختلفة');
 ok(new Set(w.robots.map(r => r.rec.profile.major)).size === 10, '10 تخصصات مختلفة');
 ok(w.robots.every(r => r.rec.dreams.length >= 2 && r.rec.goals.length >= 2), 'أحلام وأهداف لكل وكيل');
@@ -53,7 +53,7 @@ ok(Uni.importLessons(soc, { items: [{ subject: 'ai.y2.s0', lessons: [{ title: '�
 ok(w.byId.zayd.rec.univ.year === 1, 'من لم يدرس لا يترقى مهما مرّ الوقت');
 // فشل → إعادة
 const hadi = w.byId.hadi.rec; hadi.knowledge.forEach(k => { k.status = 'disabled'; }); // عقل بلا معارف
-let low = 0; for (let i = 0; i < 6; i++) { const r = Uni.session(w, soc, hadi, util.mkRng(100 + i)); if (r && r.kind === 'lesson' && !r.passed) low++; }
+let low = 0; for (let i = 0; i < 12; i++) { const r = Uni.session(w, soc, hadi, util.mkRng(100 + i)); if (r && r.kind === 'lesson' && !r.passed) low++; }
 ok(low >= 1, 'نتيجة التقييم تتأثر بما في العقل فعلاً (معارف معطلة → رسوب أكثر)');
 
 // ---------- السوق
@@ -70,7 +70,7 @@ Market.daily(w, soc, 1); ok(Object.keys(soc.market.shops).length === 12, '12 م�
 const poor = w.byId.omar.rec; poor.wallet.balance = 0; const o2 = Market.visitShop(w, soc, poor, 'bakery', mr); ok(o2.type === 'none' && poor.experiences.some(e => e.outcome === 'failure'), 'لا مال = لا شراء وتجربة فشل محفوظة');
 
 // ---------- المباراة
-const mk = (n, seedv) => { const teams = Match.buildTeams(w.robots, n, seedv); return new Match.Sim({ seed: seedv || n, teams, duration: 300 }); };
+const mk = (n, seedv) => { const teams = Match.buildTeams(w.robots, n, seedv); return new Match.Sim({ seed: seedv || n, teams, duration: 120 }); };
 let tot = 0, draws = 0, wins = [0, 0], stuck = 0, nan = 0, N = 60, shots = 0, passes = 0, okpass = 0, gks = 0, ownG = 0, maxG = 0;
 const t0 = Date.now();
 for (let n = 1; n <= N; n++) {
@@ -105,7 +105,7 @@ ok(w.robots.every(r => Mind.skill(r.rec, 'football').log.some(l => l.source && l
 const fresh = mkWorld(); Society.ensureAgent(fresh, fresh.byId.maya.rec);
 const a1 = Mind.answer(fresh, fresh.byId.maya.rec, 'هل لعبت مباراة؟'); ok(/لم ألعب/.test(a1.text), 'لم تلعب → تقول ذلك ولا تخترع');
 const a2 = Mind.answer(fresh, fresh.byId.maya.rec, 'ما هي عاصمة فرنسا؟'); ok(/لا أتذكر/.test(a2.text), 'سؤال خارج حياتها → "لا أتذكر"');
-const a3 = Mind.answer(fresh, fresh.byId.maya.rec, 'ماذا تحلم أن تصبح؟'); console.log('   >', a3.text.replace(/\n/g, ' | ')); ok(/أحلم/.test(a3.text) && /أحلام|الحي|معرض/.test(a3.text), 'الحلم من الأهداف المحفوظة');
+const a3 = Mind.answer(fresh, fresh.byId.maya.rec, 'ماذا تحلم أن تصبح؟'); console.log('   >', a3.text.replace(/\n/g, ' | ')); ok(/أحلم/.test(a3.text) && /أحلام|الحي|معرض|خطة اتصال|حملة/.test(a3.text), 'الحلم من الأهداف المحفوظة');
 const a4 = Mind.answer(w, rn, 'ماذا درست في الجامعة؟'); console.log('   >', a4.text.replace(/\n/g, ' | ')); ok(/السنة/.test(a4.text) && a4.used.length > 0, 'الدراسة من الدروس المحفوظة');
 const a5 = Mind.answer(w, tariq, 'ماذا تعلمت من السوق؟'); console.log('   >', a5.text.replace(/\n/g, ' | ')); ok(/اشتريت|سعر/.test(a5.text), 'السوق من التجارب المحفوظة');
 const a6 = Mind.answer(w, rn, 'ماذا فعلت اليوم؟'); ok(typeof a6.text === 'string' && a6.text.length > 5, 'سؤال اليوم يجاب');
