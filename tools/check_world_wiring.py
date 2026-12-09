@@ -59,11 +59,11 @@ for k in ['identity', 'personality', 'routine', 'memory', 'knowledge', 'experien
     ok(all(k in r for r in seed), f'every record has "{k}"')
 ok(len({json.dumps(r['personality']['traits'], sort_keys=True) for r in seed}) == 10, 'personality traits differ per robot')
 engines = [f for f in os.listdir(os.path.join(ROOT, 'assets/world')) if f.endswith('.js')]
-ok(sorted(engines) == ['world_agents_ui.js', 'world_curriculum.js', 'world_engine.js', 'world_layout.js', 'world_render.js', 'world_society.js'], 'one engine/layout/renderer + shared society modules (no per-robot code copies)')
+ok(sorted(engines) == ['world_agents_ui.js', 'world_curriculum.js', 'world_economy.js', 'world_engine.js', 'world_lab.js', 'world_layout.js', 'world_render.js', 'world_society.js'], 'one engine/layout/renderer + shared society modules (no per-robot code copies)')
 
 # --- المجتمع الافتراضي (aat2)
 html = rd('assets/world/world.html'); home = rd('lib/home_screen.dart')
-for f in ['world_curriculum.js', 'world_society.js', 'world_agents_ui.js']:
+for f in ['world_curriculum.js', 'world_society.js', 'world_economy.js', 'world_lab.js', 'world_agents_ui.js']:
     ok(f in html, 'world.html loads ' + f)
 ok('bExp' in html and 'bCol' in html and 'id="score"' in html, 'world.html has expand/collapse buttons and scoreboard')
 ok('_openAgents' in home and 'IdriciIcons.agents' in home, 'home_screen has the Agents button next to the brain button')
