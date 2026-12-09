@@ -3730,3 +3730,12 @@ async def provider_retries(request_id: str | None = None,
         return {"task_id": task_id,
                 "requests": router.retry_status_for_task(task_id)}
     return {"requests": router.recent_retries(max(1, min(limit, 100)))}
+
+
+# ── مخبر أبحاث العالم الافتراضي + حوار الوكلاء (world_lab.py) ──
+# يكتب المحتوى عبر المزوّد نفسه ويولّد ملفات PDF/PNG/ZIP؛ لا يحفظ شيئاً على الخادم (الهاتف يحتفظ بالملفات).
+from world_lab import make_router as _make_world_lab_router  # noqa: E402
+
+app.include_router(_make_world_lab_router(
+    get_provider, tracked_generate, require_api_key,
+    requirements_none=TaskRequirements(vision=NEED_NONE)))
