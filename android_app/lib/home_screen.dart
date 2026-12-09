@@ -1,3 +1,4 @@
+import 'package:open_filex/open_filex.dart';
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -138,6 +139,9 @@ class _HomeScreenState extends State<HomeScreen>
         onMind: _worldSink.handle,
         onExpandChanged: _setWorldExpanded,
         lessonFetcher: _fetchUniversityLessons,
+        labCall: _api.worldLabStage,
+        dialogueCall: _api.worldDialogue,
+        fileOpener: _openWorldFile,
       );
 
   void _setWorldExpanded(bool expanded) {
@@ -146,6 +150,12 @@ class _HomeScreenState extends State<HomeScreen>
     unawaited(SystemChrome.setEnabledSystemUIMode(
       expanded ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
     ));
+  }
+
+  /// فتح منتج من مكتبة المخبر بتطبيق الجهاز (open_filex).
+  Future<bool> _openWorldFile(String path) async {
+    final r = await OpenFilex.open(path);
+    return r.type == ResultType.done;
   }
 
   /// جلب دروس الجامعة من خادم Idrici (إنترنت). null عند الفشل.

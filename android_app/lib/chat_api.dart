@@ -741,6 +741,18 @@ class ChatApi {
         body: {'subjects': subjects});
   }
 
+  /// مخبر أبحاث العالم: خطوة مرحلة واحدة (يكتب المحتوى ويولّد الملف في الخادم).
+  Future<Map<String, dynamic>> worldLabStage(Map<String, dynamic> request) {
+    return _request('POST', _endpoint('/world/lab/stage'),
+        body: request, timeout: const Duration(seconds: 150));
+  }
+
+  /// حوار قصير بين وكيلين في العالم (النص من النموذج، بلا أسرار).
+  Future<Map<String, dynamic>> worldDialogue(Map<String, dynamic> request) {
+    return _request('POST', _endpoint('/world/dialogue'),
+        body: request, timeout: const Duration(seconds: 60));
+  }
+
   /// Everything the agent remembers (saved + learned facts).
   Future<List<SavedMemory>> listMemories() async {
     final data = await _request('GET', _endpoint('/memories'));
