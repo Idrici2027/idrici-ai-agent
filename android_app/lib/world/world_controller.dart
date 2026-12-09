@@ -10,6 +10,10 @@ import 'world_store.dart';
 typedef WorldMindSink = Future<void> Function(String json);
 typedef WorldLessonFetcher = Future<String?> Function(List<Map<String, dynamic>> needs);
 
+/// خطوة مخبر/حوار على الخادم: ترجع Map الخادم أو ترمي عند فشل الاتصال.
+typedef WorldServerCall = Future<Map<String, dynamic>> Function(Map<String, dynamic> request);
+typedef WorldFileOpener = Future<bool> Function(String absolutePath);
+
 enum WorldStatus { idle, loading, ready, error }
 
 /// يملك WebView العالم الافتراضي. يُنشأ كسولاً عند أول دخول للعالم فقط،
@@ -23,6 +27,9 @@ class WorldController {
     this.onMind,
     this.onExpandChanged,
     this.lessonFetcher,
+    this.labCall,
+    this.dialogueCall,
+    this.fileOpener,
   }) : _store = store ?? WorldStore();
 
   final WorldStore _store;
@@ -36,6 +43,11 @@ class WorldController {
 
   /// يجلب دروس الجامعة من خادم Idrici (يرجع JSON أو null عند الفشل).
   final WorldLessonFetcher? lessonFetcher;
+
+  /// مخبر الأبحاث والحوار (يتطلبان خادم Idrici). غيابهما = «بانتظار الخادم» في الواجهة، لا اختلاق.
+  final WorldServerCall? labCall;
+  final WorldServerCall? dialogueCall;
+  final WorldFileOpener? fileOpener;
 
   bool expanded = false;
   bool _agentsOpen = false;
@@ -134,9 +146,116 @@ class WorldController {
       _setExpanded(_expandedBeforeAgents);
     } else if (msg == 'uni:sync') {
       unawaited(_syncUniversity());
+    } else if (msg.startsWith('lab:')) {
+      unawaited(_handleLab(msg.substring(4)));
+    } else if (msg.startsWith('dlg:')) {
+      unawaited(_handleDialogue(msg.substring(4)));
+    } else if (msg.startsWith('libopen:')) {
+      unawaited(_openLibraryFile(msg.substring(8)));
     } else if (msg.startsWith('error:')) {
       _fail(msg.substring(6));
     }
+  }
+
+  /// طلب مرحلة من مخبر الأبحاث: الخادم يكتب/يولّد، وهنا نحفظ الملفات ونتحقق منها
+  /// (حجم + بصمة + ترويسة) قبل أن تُسجَّل في المكتبة. أي فشل يعود للصفحة بسببه الحقيقي.
+  Future<void> _handleLab(String raw) async {
+    Map<String, dynamic> req;
+    try {
+      req = (jsonDecode(raw) as Map).cast<String, dynamic>();
+    } catch (_) {
+      return;
+    }
+    final reqId = '${req['reqId']}';
+    Map<String, dynamic> out;
+    final call = labCall;
+    if (call == null) {
+      out = {'reqId': reqId, 'ok': false, 'error': {'code': 'no_server', 'message': 'لا اتصال بخادم Idrici'}};
+    } else {
+      try {
+        final res = await call(req).timeout(const Duration(seconds: 160));
+        if (res['ok'] != true) {
+          out = {'reqId': reqId, 'ok': false, 'error': res['error'] ?? {'code': 'server_error', 'message': ''}};
+        } else {
+          final data = Map<String, dynamic>.from((res['data'] as Map?) ?? const {});
+          if (req['stage'] == 'produce') {
+            final saved = await _saveProduct('${req['workId']}', data);
+            if (saved == null) {
+              out = {'reqId': reqId, 'ok': false, 'error': {'code': 'invalid_file', 'message': 'فشل حفظ الملف أو التحقق منه'}};
+            } else {
+              out = {'reqId': reqId, 'ok': true, 'origin': res['origin'], 'data': saved};
+            }
+          } else {
+            out = {'reqId': reqId, 'ok': true, 'origin': res['origin'], 'data': data};
+          }
+        }
+      } catch (e) {
+        out = {'reqId': reqId, 'ok': false, 'error': {'code': 'no_connection', 'message': '$e'.length > 140 ? '$e'.substring(0, 140) : '$e'}};
+      }
+    }
+    _run('window.world && window.world.labResult && window.world.labResult(${jsonEncode(jsonEncode(out))})');
+  }
+
+  Future<Map<String, dynamic>?> _saveProduct(String workId, Map<String, dynamic> data) async {
+    final files = (data['files'] as List?)?.whereType<Map>().toList() ?? const [];
+    if (files.isEmpty) return null;
+    final saved = <Map<String, dynamic>>[];
+    for (final f in files) {
+      final bytes = base64Decode('${f['b64']}');
+      final r = await _store.saveLibraryFile(workId, '${f['name']}', bytes);
+      if (r['valid'] != true) return null;
+      if (f['sha256'] != null && f['sha256'] != r['sha256']) return null;
+      saved.add({...r, 'role': f['role'], 'pages': f['pages']});
+    }
+    final main = saved.firstWhere((f) => f['role'] == 'main', orElse: () => saved.first);
+    return {
+      'file': main,
+      'files': saved.where((f) => f != main).toList(),
+      'productState': data['productState'],
+      'apk': data['apk'],
+      'notes': data['notes'],
+      'title': data['title'],
+    };
+  }
+
+  Future<void> _handleDialogue(String raw) async {
+    Map<String, dynamic> req;
+    try {
+      req = (jsonDecode(raw) as Map).cast<String, dynamic>();
+    } catch (_) {
+      return;
+    }
+    final id = '${req['dialogueId']}';
+    Map<String, dynamic> out;
+    final call = dialogueCall;
+    if (call == null) {
+      out = {'dialogueId': id, 'ok': false, 'error': {'code': 'no_server'}};
+    } else {
+      try {
+        final res = await call(req).timeout(const Duration(seconds: 60));
+        out = {...res, 'dialogueId': id};
+      } catch (e) {
+        out = {'dialogueId': id, 'ok': false, 'error': {'code': 'no_connection'}};
+      }
+    }
+    _run('window.world && window.world.dialogueResult && window.world.dialogueResult(${jsonEncode(jsonEncode(out))})');
+  }
+
+  Future<void> _openLibraryFile(String relative) async {
+    String note;
+    try {
+      final abs = await _store.libraryAbsolutePath(relative);
+      if (abs == null) {
+        note = 'الملف غير موجود على هذا الجهاز.';
+      } else if (fileOpener == null) {
+        note = 'لا يوجد تطبيق لفتح الملف. المسار: $abs';
+      } else {
+        note = await fileOpener!(abs) ? 'فُتح الملف.' : 'لا يوجد تطبيق على الجهاز يفتح هذا النوع.';
+      }
+    } catch (e) {
+      note = 'تعذّر فتح الملف.';
+    }
+    _run('window.world && window.world.notify && window.world.notify(${jsonEncode(note)})');
   }
 
   void _setExpanded(bool v, {bool fromPage = false}) {

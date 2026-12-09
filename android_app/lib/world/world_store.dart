@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 
@@ -95,6 +96,8 @@ class WorldStore {
       'records': records,
       'clockMinutes': clock,
       'society': await _loadSociety(),
+      // البذور الحالية: تُستعمل في الصفحة لترحيل السجلات القديمة (هوية/شخصية) دون استبدالها.
+      'seeds': seeds,
     });
   }
 
@@ -158,5 +161,94 @@ class WorldStore {
     final tmp = File('${target.path}.tmp');
     await tmp.writeAsString(content, flush: true);
     await tmp.rename(target.path);
+  }
+
+  // ------------------------------------------------------------------ مكتبة منتجات المخبر
+  // الملفات (PDF/PNG/ZIP/MD) تُحفظ على الجهاز فقط تحت `<app support>/world/library/<workId>/`،
+  // ومسارها النسبي وحجمها وبصمتها تُسجَّل في society.json. لا نسخ على الخادم ولا حذف تلقائي.
+
+  static final RegExp _safeId = RegExp(r'^[A-Za-z0-9_\-]{1,64}$');
+  static final RegExp _safeName = RegExp(r'^[A-Za-z0-9_\-]+(\.[A-Za-z0-9]{1,5})$');
+
+  /// يتحقق من الترويسة الفعلية للملف حسب نوعه (لا يكفي أن يكون حجمه > 0).
+  static bool validLibraryBytes(String ext, List<int> b) {
+    if (b.length < 64) return false;
+    bool starts(List<int> m) {
+      if (b.length < m.length) return false;
+      for (var i = 0; i < m.length; i++) {
+        if (b[i] != m[i]) return false;
+      }
+      return true;
+    }
+
+    switch (ext) {
+      case 'pdf':
+        final tail = String.fromCharCodes(b.sublist(b.length > 1024 ? b.length - 1024 : 0));
+        return starts([0x25, 0x50, 0x44, 0x46, 0x2D]) && tail.contains('%%EOF');
+      case 'png':
+        return starts([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+      case 'jpg':
+        return starts([0xFF, 0xD8, 0xFF]);
+      case 'zip':
+        return starts([0x50, 0x4B, 0x03, 0x04]);
+      case 'md':
+        try {
+          return utf8.decode(b).trim().length > 20;
+        } catch (_) {
+          return false;
+        }
+      default:
+        return false;
+    }
+  }
+
+  Future<Directory> _libraryDir(String workId) async {
+    final base = _rootOverride ?? await getApplicationSupportDirectory();
+    final dir = Directory('${base.path}/world/library/$workId');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// يحفظ ملف منتج بكتابة ذرّية ثم يعيد قراءته للتحقق من الحجم والبصمة والترويسة.
+  /// يعيد {path,size,sha256,ext,valid}؛ valid=false إن فشل أي تحقق (ولا يُدّعى نجاح).
+  Future<Map<String, dynamic>> saveLibraryFile(
+      String workId, String name, List<int> bytes) async {
+    if (!_safeId.hasMatch(workId) || !_safeName.hasMatch(name)) {
+      return {'valid': false, 'error': 'bad_name'};
+    }
+    final ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
+    final dir = await _libraryDir(workId);
+    final file = File('${dir.path}/$name');
+    final tmp = File('${file.path}.tmp');
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(file.path);
+      final back = await file.readAsBytes();
+      final sum = sha256.convert(back).toString();
+      final ok = back.length == bytes.length &&
+          sum == sha256.convert(bytes).toString() &&
+          validLibraryBytes(ext, back);
+      return {
+        'path': 'world/library/$workId/$name',
+        'size': back.length,
+        'sha256': sum,
+        'ext': ext,
+        'valid': ok,
+      };
+    } catch (e) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      return {'valid': false, 'error': 'write_failed'};
+    }
+  }
+
+  /// المسار المطلق لملف مكتبة (للفتح) إن كان موجوداً وداخل دليل المكتبة فقط.
+  Future<String?> libraryAbsolutePath(String relative) async {
+    if (!RegExp(r'^world/library/[A-Za-z0-9_\-]{1,64}/[A-Za-z0-9_\-]+\.[A-Za-z0-9]{1,5}$')
+        .hasMatch(relative)) return null;
+    final base = _rootOverride ?? await getApplicationSupportDirectory();
+    final f = File('${base.path}/$relative');
+    return await f.exists() ? f.path : null;
   }
 }
