@@ -25,6 +25,7 @@ dependencies:
   # Idrici Brain backup engine (Part 3C1): SHA-256 checksums. Free, Dart-team
   # package. Version NOT verified against pub.dev (no network when written).
   crypto: ^3.0.3
+  open_filex: ^4.5.0   # فتح ملفات مكتبة مخبر العالم (PDF/PNG/ZIP) — يحتاج flutter pub get
   # منتقي الملفات الأصلي في Android لمرفقات المحادثة (يعمل من API 21). الإصدار
   # غير موثّق على pub.dev (لا شبكة وقت الكتابة): تحقق عند `flutter pub get`.
   file_picker: ^8.1.2
