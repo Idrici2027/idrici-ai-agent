@@ -1,4 +1,4 @@
-"""اختبارات world_server.py بلا شبكة وبلا FastAPI (مزوّد النموذج وهمي). تشغيل: python -m unittest backend/tests/test_world_server.py"""
+"""اختبارات world_server.py بلا اتصال خارجي؛ تشمل مسارات HTTP محلية بـ FastAPI."""
 import asyncio, base64, hashlib, io, json, os, sys, tempfile, threading, unittest, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import world_server as S
@@ -204,9 +204,73 @@ class LibraryTests(unittest.TestCase):
 
 class IdentityTests(unittest.TestCase):
     def test_roster_ids_match_required_identities(self):
-        self.assertEqual(set(S.ROSTER), {"zayd", "lina", "nemo", "rakan", "maya", "tariq", "noor", "hadi", "salma", "omar"})
-        self.assertEqual(S.ROSTER["nemo"]["name"], "أحمد الإدريسي"); self.assertNotIn("ahmed", S.ROSTER)
+        expected = {
+            "zayd": ("زيد سالم", 21, "الرياضة"),
+            "lina": ("لينا يماني", 20, "بنوك العملات الرقمية"),
+            "nemo": ("أحمد الإدريسي", 22, "الذكاء الاصطناعي"),
+            "rakan": ("راكان مهداوي", 20, "التجارة"),
+            "maya": ("مايا مقداد", 21, "الإعلام والاتصال"),
+            "tariq": ("طارق ناظري", 20, "برمجة التطبيقات"),
+            "noor": ("نور دوسري", 20, "تأليف الكتب"),
+            "hadi": ("هادي جميلي", 20, "الأمن السيبراني الأخلاقي"),
+            "salma": ("سلمى طلال", 21, "الرسم التشكيلي"),
+            "omar": ("عمر شادلي", 20, "ريادة الأعمال"),
+        }
+        self.assertEqual(set(S.ROSTER), set(expected))
+        self.assertEqual({aid: (r["name"], r["age"], r["specialty"]) for aid, r in S.ROSTER.items()}, expected)
+        self.assertNotIn("ahmed", S.ROSTER)
         self.assertEqual(set(S.KINDS), set(S.ROSTER)); self.assertEqual(set(S.SALARY), set(S.ROSTER))
+
+
+class RouterTests(unittest.TestCase):
+    def test_http_state_tick_salaries_jobs_and_library_file_round_trip(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server, clock = mk(tmp)
+            server.advance_clock()
+            app = FastAPI()
+            app.include_router(S.make_world_server_router(lambda: server, lambda: None))
+
+            with TestClient(app) as client:
+                state = client.get("/world/server/state")
+                self.assertEqual(state.status_code, 200)
+                self.assertEqual(state.json()["currency"]["virtual"], True)
+
+                clock.t += 450  # 540 دقيقة عالمية؛ موعد راتب 09:00.
+                tick = client.post("/world/server/tick")
+                self.assertEqual(tick.status_code, 200)
+                self.assertIn("zayd", [row["agentId"] for row in tick.json()["paid"]])
+
+                salaries = client.get("/world/server/salaries", params={"agent": "zayd"})
+                self.assertEqual(salaries.status_code, 200)
+                self.assertEqual(len(salaries.json()["salaries"]), 1)
+
+                jid = server.start_job("zayd", idem="http-e2e-world-job")
+                jobs = client.get("/world/lab/jobs", params={"agent": "zayd"})
+                self.assertEqual(jobs.status_code, 200)
+                self.assertIn(jid, [job["id"] for job in jobs.json()["jobs"]])
+
+                pdf, _ = W.render_pdf("خطة حملة", "مايا مقداد", "خطة اتصال", "# هدف\n\nنص اختبار محفوظ.")
+                name = "world_http_e2e.pdf"
+                payload = {
+                    "agentId": "maya", "workId": "world-http-e2e", "title": "خطة حملة محلية للاختبار",
+                    "kind": "comms_plan", "kindAr": "خطة اتصال", "version": 1,
+                    "files": [{"name": name, "ext": "pdf", "role": "main", "b64": base64.b64encode(pdf).decode(), "sha256": hashlib.sha256(pdf).hexdigest()}],
+                }
+                uploaded = client.post("/world/library/upload", json=payload)
+                self.assertEqual(uploaded.status_code, 200, uploaded.text)
+                self.assertFalse(uploaded.json()["duplicate"])
+                pid = uploaded.json()["id"]
+
+                products = client.get("/world/library", params={"agent": "maya"})
+                self.assertEqual(products.status_code, 200)
+                self.assertIn(pid, [product["id"] for product in products.json()["products"]])
+                downloaded = client.get("/world/library/file", params={"product": pid, "name": name})
+                self.assertEqual(downloaded.status_code, 200)
+                self.assertEqual(downloaded.content, pdf)
+                self.assertEqual(downloaded.headers["x-content-sha256"], hashlib.sha256(pdf).hexdigest())
 
 
 if __name__ == "__main__":
