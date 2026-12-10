@@ -346,7 +346,9 @@
       if (year === 1) { M.y1[sem - 1].forEach(function (s) { out.push({ id: s.id, name: s.name, lessons: s.lessons, waiting: false }); }); return out; }
       var names = (M.later[year - 2] || []).slice((sem - 1) * 2, (sem - 1) * 2 + 2);
       names.forEach(function (n, i) {
-        var id = Uni.subjectId(u.major, year, (sem - 1) * 2 + i), ls = (society.lessons && society.lessons[id]) || [];
+        var idx = (sem - 1) * 2 + i, id = Uni.subjectId(u.major, year, idx), imported = (society.lessons && society.lessons[id]) || [];
+        var adv = C.advSubject ? C.advSubject(u.major, year, idx) : null;   // دروس مُعدَّة داخل التطبيق (curated) تسبق المستورد وتُكمَّل به
+        var ls = adv ? adv.lessons.map(function (l, k) { return { id: id + '.C' + (k + 1), title: l.title, text: l.text, terms: l.terms, trust: 'curated' }; }).concat(imported) : imported;
         out.push({ id: id, name: n, lessons: ls, waiting: !ls.length });
       });
       return out;

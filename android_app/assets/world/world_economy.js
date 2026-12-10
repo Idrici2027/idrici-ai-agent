@@ -76,6 +76,17 @@
     return { ok: true, id: id, amount: sal, alloc: tx.alloc };
   }
 
+  /** يطبّق رواتب سجّلها الخادم (GET /world/server/salaries) على سجل الوكيل: لكل فترة مرة واحدة فقط (نفس مفتاح salary:<id>:<period> لـ pay). لا يلمس ساعة العالم المحلية؛ يتجاهل فترات غير معروفة أو لوكيل آخر. */
+  function applyServerSalaries(world, rec, list) {
+    var applied = [], skipped = 0;
+    (list || []).forEach(function (x) {
+      if (!x || x.agentId !== rec.id || !/^\d{4}-\d{2}$/.test(String(x.period))) { skipped++; return; }
+      var p = periodById(x.period); if (!p) { skipped++; return; }
+      var r = pay(world, rec, p); if (r.ok) applied.push(x.period); else skipped++;
+    });
+    return { applied: applied, skipped: skipped };
+  }
+
   /** الفترات المستحقة الآن ولم تُصرف. */
   function due(world, rec) {
     var e = ensure(world, rec), now = world.clock.minutes, cur = periodOfDay(dayOf(world)).index, out = [];
@@ -145,5 +156,5 @@
   }
 
   return { CURRENCY: CURRENCY, CAL: CAL, SALARY: SALARY, SPLIT: SPLIT, CAT_AR: CAT_AR, periodOfDay: periodOfDay, periodById: periodById, paydayMinutes: paydayMinutes,
-    ensure: ensure, pay: pay, due: due, payrollTick: payrollTick, spend: spend, refund: refund, canSpend: canSpend, statement: statement, summary: summary, topUp: topUp, LEDGER_CAP: LEDGER_CAP };
+    ensure: ensure, pay: pay, applyServerSalaries: applyServerSalaries, due: due, payrollTick: payrollTick, spend: spend, refund: refund, canSpend: canSpend, statement: statement, summary: summary, topUp: topUp, LEDGER_CAP: LEDGER_CAP };
 });

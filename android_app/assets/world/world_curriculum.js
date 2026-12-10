@@ -2,7 +2,7 @@
 /**
  * world_curriculum.js — بيانات ثابتة للمجتمع الافتراضي: ملفات الوكلاء العشرة،
  * التخصصات الجامعية، دروس السنة الأولى (مكتوبة يدوياً ومصنَّفة trust:'curated')،
- * وعناوين مواد السنوات 2–4 (دروسها تأتي من خادم Idrici ولا تُختلق هنا)،
+ * وعناوين مواد السنوات 2–4 (دروس مُعدَّة داخل التطبيق في world_adv_y*.js تُكمَّل بدروس مستوردة من خادم Idrici عند توفرها)،
  * وكتالوج السوق. لا منطق هنا.
  */
 (function (root, factory) {
@@ -332,5 +332,15 @@
     salma: { home: 2, fruit: 1.5, veg: 1.5 }, omar: { drinks: 3, sweets: 2, bakery: 1.5 }
   };
 
-  return { PROFILES: PROFILES, IDENTITY: IDENTITY, CARD_ISSUED: CARD_ISSUED, IDENTITY_VERSION: IDENTITY_VERSION, MAJORS: MAJORS, SHOPS: SHOPS, SHOP_LIKES: SHOP_LIKES };
+  // دروس السنوات 2–4 المكتوبة داخل التطبيق (world_adv_y2/3/4.js، trust:'curated'). تُحمَّل كسكربتات في المتصفح وبـ require في Node.
+  var ADV = (typeof WorldAdv !== 'undefined') ? WorldAdv : (function () {
+    if (typeof require !== 'function') return {};
+    try { require('./world_adv_y2.js'); require('./world_adv_y3.js'); require('./world_adv_y4.js'); return (typeof self !== 'undefined' ? self : global).WorldAdv || {}; } catch (e) { return {}; }
+  })();
+  /** المادة المُعدَّة للسنة year (2–4) والفهرس idx (0–3) أو null: { name, lessons:[{title,text,terms}] }. تُقبل فقط إن طابق اسمُها اسمَ المنهج. */
+  function advSubject(major, year, idx) {
+    var M = MAJORS[major], y = ADV[year], row = y && y[major] && y[major][idx], want = M && M.later[year - 2] && M.later[year - 2][idx];
+    return row && row[0] === want ? { name: row[0], lessons: row[1].map(function (l) { return { title: l[0], text: l[1], terms: l[2] }; }) } : null;
+  }
+  return { PROFILES: PROFILES, IDENTITY: IDENTITY, CARD_ISSUED: CARD_ISSUED, IDENTITY_VERSION: IDENTITY_VERSION, MAJORS: MAJORS, SHOPS: SHOPS, SHOP_LIKES: SHOP_LIKES, advSubject: advSubject };
 });
