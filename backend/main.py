@@ -3733,9 +3733,57 @@ async def provider_retries(request_id: str | None = None,
 
 
 # ── مخبر أبحاث العالم الافتراضي + حوار الوكلاء (world_lab.py) ──
-# يكتب المحتوى عبر المزوّد نفسه ويولّد ملفات PDF/PNG/ZIP؛ لا يحفظ شيئاً على الخادم (الهاتف يحتفظ بالملفات).
+# يكتب المحتوى عبر المزوّد نفسه ويولّد ملفات PDF/PNG/ZIP. هذه المسارات بلا حالة؛ الحالة الدائمة (ساعة العالم/الرواتب/مهام المخبر/المكتبة) في world_server.py أدناه.
 from world_lab import make_router as _make_world_lab_router  # noqa: E402
 
 app.include_router(_make_world_lab_router(
     get_provider, tracked_generate, require_api_key,
     requirements_none=TaskRequirements(vision=NEED_NONE)))
+
+
+# ── الخادم الدائم للعالم الافتراضي (world_server.py) ──
+# ساعة عالم خادمية + رواتب لا تتكرر + مهام مخبر قابلة للاستئناف + مكتبة دائمة بـ SHA-256. الاستقلالية عن شاشة العالم:
+#   IDRICI_WORLD_WORKER=1  يشغّل عاملاً داخل عملية الخادم (يلزم خادم يبقى حياً وقرص دائم)،
+#   أو cron خارجي يستدعي POST /world/server/tick كل بضع دقائق (آمن للتكرار ولتعدد العمال).
+# IDRICI_WORLD_DATA_DIR / IDRICI_WORLD_DB_PATH تحدّدان مكان التخزين (على Render يجب أن يكون على persistent disk وإلا يُمحى عند كل نشر).
+from world_server import WorldServer as _WorldServer, make_world_server_router as _make_world_server_router  # noqa: E402
+
+_world_server: "_WorldServer | None" = None
+_world_worker_task: "asyncio.Task | None" = None
+
+
+async def _world_gen(messages: list[dict[str, str]]) -> str:
+    provider = get_provider(TaskRequirements(vision=NEED_NONE))
+    res = await tracked_generate(provider, messages)
+    return res["text"]
+
+
+def get_world_server() -> "_WorldServer":
+    global _world_server
+    if _world_server is None:
+        base = os.getenv("IDRICI_WORLD_DATA_DIR") or str(Path(str(get_store().path)).resolve().parent / "world_data")
+        Path(base).mkdir(parents=True, exist_ok=True)
+        _world_server = _WorldServer(os.getenv("IDRICI_WORLD_DB_PATH") or str(Path(base) / "world.db"), base, gen=_world_gen)
+    return _world_server
+
+
+@app.on_event("startup")
+async def start_world_worker() -> None:
+    global _world_worker_task
+    if os.getenv("IDRICI_WORLD_WORKER", "").lower() in ("1", "true", "yes") and _world_worker_task is None:
+        interval = max(5.0, float(os.getenv("IDRICI_WORLD_TICK_SECONDS", "30")))
+        _world_worker_task = asyncio.create_task(get_world_server().run_forever(interval))
+        print(f"WORLD WORKER: tick every {interval:g}s", flush=True)
+    else:
+        print("WORLD WORKER: off (set IDRICI_WORLD_WORKER=1 or call POST /world/server/tick from cron)", flush=True)
+
+
+@app.on_event("shutdown")
+async def stop_world_worker() -> None:
+    global _world_worker_task
+    if _world_worker_task is not None:
+        _world_worker_task.cancel()
+        _world_worker_task = None
+
+
+app.include_router(_make_world_server_router(get_world_server, require_api_key))

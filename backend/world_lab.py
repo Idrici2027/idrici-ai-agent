@@ -92,12 +92,26 @@ def visual_line(text: str) -> str:
 _fonts_ready = False
 
 
+_SYSTEM_FONT_DIRS = (Path("/usr/share/fonts/truetype/dejavu"), Path("/usr/share/fonts/dejavu"), Path("/Library/Fonts"))
+
+
+def _font_candidates() -> list[Path]:
+    """مجلدات البحث عن الخطوط: المجلد المشحون مع الخادم أولاً (مرخّص ومضمون)، ثم خطوط النظام احتياطاً."""
+    return [FONT_DIR, Path(__file__).resolve().parent / "assets" / "fonts", *_SYSTEM_FONT_DIRS]
+
+
 def _ensure_fonts() -> tuple[str, str]:
     global _fonts_ready
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    reg, bold = FONT_DIR / "DejaVuSans.ttf", FONT_DIR / "DejaVuSans-Bold.ttf"
-    if not reg.exists() or not bold.exists():
+    try:
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+    except ImportError as exc:  # reportlab اعتماد أساسي في pyproject.toml؛ غيابه يعني أن الاعتماديات لم تُثبَّت
+        raise RuntimeError("reportlab_missing: ثبّت اعتماديات الخادم (pip install .) — reportlab مطلوب لتوليد PDF") from exc
+    reg = bold = None
+    for d in _font_candidates():
+        if (d / "DejaVuSans.ttf").exists() and (d / "DejaVuSans-Bold.ttf").exists():
+            reg, bold = d / "DejaVuSans.ttf", d / "DejaVuSans-Bold.ttf"; break
+    if reg is None or bold is None:
         raise RuntimeError("font_missing: ضع DejaVuSans.ttf و DejaVuSans-Bold.ttf في " + str(FONT_DIR))
     if not _fonts_ready:
         pdfmetrics.registerFont(TTFont("WLab", str(reg))); pdfmetrics.registerFont(TTFont("WLab-B", str(bold))); _fonts_ready = True
@@ -488,7 +502,7 @@ def make_router(get_provider: Callable[..., Any], tracked_generate: Callable[...
         try:
             out = await run_stage(req, _gen, fetch); return {"ok": True, **out}
         except StageError as e: return _err(e.code, e.message)
-        except RuntimeError as e: return _err("font_missing" if "font_missing" in str(e) else "runtime", str(e))
+        except RuntimeError as e: return _err("font_missing" if "font_missing" in str(e) else "reportlab_missing" if "reportlab_missing" in str(e) else "runtime", str(e))
         except Exception as e:  # noqa: BLE001 — أي فشل مزود/شبكة يُعاد بسببه ولا يُخفى
             return _err("provider_error", f"{type(e).__name__}: {str(e)[:160]}")
 
