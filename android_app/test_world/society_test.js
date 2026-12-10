@@ -37,18 +37,19 @@ ok(!zayd.memory.private.some(m => m.id === m1.id && m.text === m1.text), 'ذكر
 const rnd = util.mkRng(7), rn = w.byId.nemo.rec;
 let guard = 0, lessons = 0, exams = 0;
 while (guard++ < 400) { w.clock.minutes += 120; const r = Uni.session(w, soc, rn, rnd); if (!r) break; if (r.kind === 'waiting') break; if (r.kind === 'lesson') lessons++; else exams++; }
-ok(rn.univ.year === 2 && rn.univ.semester === 1, 'أنهى السنة الأولى وانتقل للسنة الثانية بعد الدروس والاختبارات (year=' + rn.univ.year + ')');
+ok(rn.univ.year >= 2, 'أنهى السنة الأولى وانتقل للسنوات التالية بعد الدروس والاختبارات (year=' + rn.univ.year + ')');
 ok(rn.univ.certs.some(c => c.year === 1), 'شهادة السنة الأولى مسجلة');
 ok(lessons >= 8 && exams >= 4, 'تقدم مرتبط بدروس واختبارات: ' + lessons + ' درساً، ' + exams + ' اختباراً');
-ok(Uni.nextTask(rn, soc).type === 'waiting', 'السنة الثانية بلا دروس مستوردة تنتظر الخادم (لا اختلاق محتوى)');
+ok((Uni.nextTask(rn, soc) || {}).type !== 'waiting', 'السنوات 2–4 لها دروس مُعدّة داخل التطبيق فلا انتظار للخادم');
+const bare = JSON.parse(JSON.stringify(rn)); bare.univ.major = 'health'; bare.univ.graduated = false; bare.univ.year = 2; bare.univ.semester = 1; ok(Uni.subjectsOf(bare, { lessons: {} }, 2, 1).every(x => x.waiting), 'تخصص بلا دروس مُعدّة وبلا مستورد ينتظر الخادم (لا اختلاق محتوى)');
 ok(soc.univLog.length >= lessons && rn.univ.history.length >= lessons, 'سجلات الجامعة محفوظة ولا تُحذف عند الترقية');
 ok(rn.knowledge.some(k => k.source && k.source.type === 'lesson' && k.source.trust === 'curated'), 'معارف الدروس تحمل المصدر ودرجة الثقة');
 ok(rn.words.length >= 20, 'كلمات جديدة من الدروس: ' + rn.words.length);
 ok(Mind.skill(rn, 'programming').level > 0.15, 'مهارة التخصص ارتفعت بالدراسة');
-const imp = Uni.importLessons(soc, { provider: 'test', items: [{ subject: 'ai.y2.s0', lessons: [{ title: 'هياكل البيانات', text: 'هيكل البيانات طريقة لتنظيم المعلومات داخل الذاكرة. المصفوفة تخزن عناصر متتالية. القائمة المرتبطة تربط العناصر بمؤشرات. الشجرة تنظم العناصر هرمياً.', url: 'https://ar.wikipedia.org/wiki/x', fetchedAt: '2026-12-01T00:00:00Z' }] }] });
-ok(imp === 1 && Uni.nextTask(rn, soc).type === 'lesson', 'استيراد درس من الخادم يفتح مهمة جديدة');
-const r2 = Uni.session(w, soc, rn, rnd); ok(r2 && r2.kind === 'lesson' && soc.univLog.slice(-1)[0].trust === 'imported', 'الدرس المستورد يُسجَّل trust=imported (غير موثّق)');
-ok(Uni.importLessons(soc, { items: [{ subject: 'ai.y2.s0', lessons: [{ title: 'هياكل البيانات', text: 'x y z w q' }] }] }) === 0, 'لا تكرار للدرس المستورد');
+const imp = Uni.importLessons(soc, { provider: 'test', items: [{ subject: Uni.subjectId('health', 2, 0), lessons: [{ title: 'هياكل البيانات', text: 'هيكل البيانات طريقة لتنظيم المعلومات داخل الذاكرة. المصفوفة تخزن عناصر متتالية. القائمة المرتبطة تربط العناصر بمؤشرات. الشجرة تنظم العناصر هرمياً.', url: 'https://ar.wikipedia.org/wiki/x', fetchedAt: '2026-12-01T00:00:00Z' }] }] });
+ok(imp === 1 && Uni.nextTask(bare, soc).type === 'lesson', 'استيراد درس من الخادم يفتح مهمة جديدة');
+const r2 = Uni.session(w, soc, bare, rnd); ok(r2 && r2.kind === 'lesson' && soc.univLog.slice(-1)[0].trust === 'imported', 'الدرس المستورد يُسجَّل trust=imported (غير موثّق)');
+ok(Uni.importLessons(soc, { items: [{ subject: Uni.subjectId('health', 2, 0), lessons: [{ title: 'هياكل البيانات', text: 'x y z w q' }] }] }) === 0, 'لا تكرار للدرس المستورد');
 // الترقية ليست بالزمن: وكيل لم يدرس يبقى في السنة 1
 ok(w.byId.zayd.rec.univ.year === 1, 'من لم يدرس لا يترقى مهما مرّ الوقت');
 // فشل → إعادة
