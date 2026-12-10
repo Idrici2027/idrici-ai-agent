@@ -194,6 +194,9 @@ class LibraryTests(unittest.TestCase):
             s, _ = mk(tmp); pdf = self._pdf()
             self.assertFalse(s.ingest_product(self._payload(pdf))["duplicate"]); self.assertTrue(s.ingest_product(self._payload(pdf))["duplicate"])
             self.assertEqual(len(s.library("maya")), 1)
+            changed, _ = W.render_pdf("عنوان مختلف", "مؤلف", "نوع", "# مقدمة\n\nنص عربي مختلف للاختبار.\n")
+            with self.assertRaises(S.IntegrityError) as c: s.ingest_product(self._payload(changed))
+            self.assertEqual(c.exception.code, "idempotency_conflict")
             with self.assertRaises(S.IntegrityError) as c: s.ingest_product(self._payload(pdf, workId="w2", title="عنوان آخر", files=[dict(self._payload(pdf)["files"][0], sha256="0" * 64)]))
             self.assertEqual(c.exception.code, "sha256_mismatch")
             with self.assertRaises(S.IntegrityError) as c: s.ingest_product(self._payload(b"not a pdf at all" * 10, workId="w3", title="ثالث", files=[dict(self._payload(pdf)["files"][0], b64=base64.b64encode(b"x" * 100).decode(), sha256=hashlib.sha256(b"x" * 100).hexdigest())]))
@@ -294,6 +297,42 @@ class RouterTests(unittest.TestCase):
                 self.assertEqual(downloaded.status_code, 200)
                 self.assertEqual(downloaded.content, pdf)
                 self.assertEqual(downloaded.headers["x-content-sha256"], hashlib.sha256(pdf).hexdigest())
+
+    def test_owner_scoping_start_job_and_protected_tick_contract(self):
+        from fastapi import FastAPI, Header, HTTPException
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            alice, _ = mk(os.path.join(tmp, "alice"))
+            bob, _ = mk(os.path.join(tmp, "bob"))
+            servers = {"alice": alice, "bob": bob}
+
+            def get_owner(x_owner_id: str | None = Header(default=None)):
+                return x_owner_id or "default"
+
+            def tick_guard(key: str | None):
+                if key != "test-worker-key": raise HTTPException(status_code=401, detail="Unauthorized world worker")
+
+            app = FastAPI()
+            app.include_router(S.make_world_server_router(lambda owner: servers[owner], lambda: None, get_owner, tick_guard))
+            with TestClient(app) as client:
+                headers = {"X-Owner-ID": "alice"}
+                started = client.post("/world/lab/jobs", headers=headers, json={"agentId": "zayd", "kind": "training_program", "idempotencyKey": "job-1"})
+                self.assertEqual(started.status_code, 200, started.text)
+                jid = started.json()["job"]["id"]
+                self.assertFalse(started.json()["duplicate"])
+                replay = client.post("/world/lab/jobs", headers=headers, json={"agentId": "zayd", "kind": "training_program", "idempotencyKey": "job-1"})
+                self.assertTrue(replay.json()["duplicate"])
+                conflict = client.post("/world/lab/jobs", headers=headers, json={"agentId": "zayd", "kind": "sports_tool_design", "idempotencyKey": "job-1"})
+                self.assertEqual(conflict.status_code, 409)
+                self.assertEqual(len(client.get("/world/lab/jobs", headers=headers).json()["jobs"]), 1)
+                self.assertEqual(client.get(f"/world/lab/jobs/{jid}/events", headers=headers).json()["events"][0]["status"], "created")
+                self.assertEqual(client.get("/world/lab/jobs", headers={"X-Owner-ID": "bob"}).json()["jobs"], [])
+                cross_owner = client.post(f"/world/lab/jobs/{jid}/pause", headers={"X-Owner-ID": "bob"})
+                self.assertEqual(cross_owner.status_code, 409)
+                self.assertEqual(alice.jobs("zayd")[0]["state"], "running")
+                self.assertEqual(client.post("/world/server/tick", headers=headers).status_code, 401)
+                self.assertEqual(client.post("/world/server/tick", headers={**headers, "X-World-Worker-Key": "test-worker-key"}).status_code, 200)
 
 
 if __name__ == "__main__":
