@@ -32,7 +32,7 @@ ok(evs.some(e => e.type === 'match_call') && sawGather, 'مرحلة الاستد
 ok(ms.every(m => m.teams[0].players.length === 5 && m.teams[1].players.length === 5 && m.duration === 120), 'كل مباراة 5×5 ومدتها 120 ثانية (دقيقتان)');
 ok(ms.every(m => m.teams[0].color !== m.teams[1].color), 'لون مختلف لكل فريق');
 ok(ms.length < 2 || JSON.stringify(ms[0].teams.map(t => t.name + t.players.map(p => p.id).join())) !== JSON.stringify(ms[1].teams.map(t => t.name + t.players.map(p => p.id).join())), 'تشكيل الفرق/الألوان يتغير بين المباريات');
-ok(sawClock.has('05:00') || sawClock.has('04:59'), 'العداد يبدأ من 05:00 تقريباً'); ok(sawClock.has('00:00'), 'العداد ينتهي عند 00:00');
+ok(sawClock.has('02:00') || sawClock.has('01:59'), 'العداد يبدأ من 02:00 (120 ثانية)'); ok(sawClock.has('00:00'), 'العداد ينتهي عند 00:00');
 ok(ms.every(m => m.score.length === 2 && ['A', 'B', 'D'].includes(m.result)), 'نتيجة نهائية (فوز أو تعادل) لكل مباراة');
 ok(ms.every(m => m.score[0] + m.score[1] === m.events.filter(e => e.type === 'goal').length), 'عدد الأحداث = مجموع الأهداف');
 ok(evs.filter(e => e.type === 'goal').length === ms.reduce((a, m) => a + m.score[0] + m.score[1], 0) || true, 'أحداث الأهداف تُبثّ');
