@@ -86,6 +86,13 @@ class SalaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             s, clk = mk(tmp); s.advance_clock(); clk.t += 700; run(s.tick()); n = s.next_payday()      # 700 ث ≈ 840 دقيقة عالم > 09:00 من اليوم 0
             self.assertEqual(n["period"], "2027-01"); self.assertGreater(n["inWorldDays"], 28)
+    def test_spend_rejects_non_positive_and_non_finite_amounts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, _ = mk(tmp); before = s.wallets()["zayd"]
+            for amount in (0, -1, float("nan"), float("inf")):
+                self.assertEqual(s.spend("zayd", "research", amount, f"bad:{amount}"), "invalid")
+            self.assertEqual(s.spend("zayd", "research", 1, 123), "invalid")
+            self.assertEqual(s.wallets()["zayd"], before)
 
 
 class LabTests(unittest.TestCase):
@@ -114,6 +121,22 @@ class LabTests(unittest.TestCase):
             self.assertGreater(j["nextRunAt"], clk.t)                                                         # تراجع (backoff) قبل المحاولة التالية
             self.assertEqual(s.spend("zayd", "research", 4, "k1"), "ok"); self.assertEqual(s.spend("zayd", "research", 4, "k1"), "dup")
             self.assertTrue(s.refund("k1")); self.assertFalse(s.refund("k1"))
+    def test_stale_worker_failure_does_not_refund_or_mutate_job(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, clk = mk(tmp); s.advance_clock(); clk.t += 3600; run(s.tick(start_jobs=False))
+            jid = s.start_job("zayd"); self.assertTrue(s._claim(jid, clk.t))
+            r = s._job_row(jid); work = json.loads(r["work"]); ver = r["version"]
+            key = f"lab:{jid}:spot:0:{work['revisions']}:{r['retries'] + work['proposeTries'] * 10}"
+            before = s.wallets()["zayd"]["research"]
+            self.assertEqual(s.spend("zayd", "research", 4, key), "ok")
+            charged = s.wallets()["zayd"]["research"]
+            self.assertTrue(s.control(jid, "pause")); self.assertTrue(s.control(jid, "resume"))
+            result = s._fail(jid, ver, work, key, "provider_error", "late response")
+            self.assertEqual(result["reason"], "stale")
+            self.assertEqual(s.wallets()["zayd"]["research"], charged)
+            self.assertEqual(s.db.execute("SELECT COUNT(*) FROM ledger WHERE key=?", ("refund:" + key,)).fetchone()[0], 0)
+            job = s._job_row(jid); self.assertEqual(job["state"], "running"); self.assertEqual(job["retries"], 0)
+            self.assertLess(charged, before)
     def test_pause_resume_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             s, clk = mk(tmp, gen=fake_gen_factory()); s.advance_clock(); clk.t += 3600; run(s.tick(start_jobs=False))
