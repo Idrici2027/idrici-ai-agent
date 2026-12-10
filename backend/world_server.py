@@ -16,6 +16,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -225,23 +226,29 @@ class WorldServer:
             return [{"agentId": r["agent_id"], "period": r["period"], "amount": r["amount"], "alloc": {"living": r["living"], "work": r["work"], "research": r["research"], "savings": r["savings"]}, "paidAtMinutes": r["paid_at_minutes"]} for r in self.db.execute(q, a)]
 
     def spend(self, agent_id: str, cat: str, amount: float, key: str, note: str = "") -> str:
+        try: amount = float(amount)
+        except (TypeError, ValueError): return "invalid"
+        if agent_id not in ROSTER or cat not in ("work", "research") or not math.isfinite(amount) or amount <= 0 or not isinstance(key, str) or not key or len(key) > 160: return "invalid"
         with self.tx():
             if self.db.execute("SELECT 1 FROM ledger WHERE key=?", (key,)).fetchone(): return "dup"
             w = self.db.execute("SELECT * FROM wallets WHERE agent_id=?", (agent_id,)).fetchone()
-            if not w or cat not in ("work", "research") or w[cat] < amount: return "insufficient"
+            if not w or w[cat] < amount: return "insufficient"
             self.db.execute(f"UPDATE wallets SET {cat}={cat}-? WHERE agent_id=?", (amount, agent_id))
             self.db.execute("INSERT INTO ledger(key,agent_id,type,cat,amount,note,at_minutes) VALUES(?,?,?,?,?,?,?)", (key, agent_id, "expense", cat, amount, note, self.clock_minutes()))
             return "ok"
 
+    def _refund_in_tx(self, key: str) -> bool:
+        rk = "refund:" + key
+        if self.db.execute("SELECT 1 FROM ledger WHERE key=?", (rk,)).fetchone(): return False
+        o = self.db.execute("SELECT * FROM ledger WHERE key=? AND type='expense'", (key,)).fetchone()
+        if not o: return False
+        self.db.execute(f"UPDATE wallets SET {o['cat']}={o['cat']}+? WHERE agent_id=?", (o["amount"], o["agent_id"]))
+        self.db.execute("INSERT INTO ledger(key,agent_id,type,cat,amount,note,at_minutes) VALUES(?,?,?,?,?,?,?)", (rk, o["agent_id"], "income", "refund", o["amount"], "استرداد: " + (o["note"] or key), self.clock_minutes()))
+        return True
+
     def refund(self, key: str) -> bool:
         with self.tx():
-            rk = "refund:" + key
-            if self.db.execute("SELECT 1 FROM ledger WHERE key=?", (rk,)).fetchone(): return False
-            o = self.db.execute("SELECT * FROM ledger WHERE key=? AND type='expense'", (key,)).fetchone()
-            if not o: return False
-            self.db.execute(f"UPDATE wallets SET {o['cat']}={o['cat']}+? WHERE agent_id=?", (o["amount"], o["agent_id"]))
-            self.db.execute("INSERT INTO ledger(key,agent_id,type,cat,amount,note,at_minutes) VALUES(?,?,?,?,?,?,?)", (rk, o["agent_id"], "income", "refund", o["amount"], "استرداد: " + (o["note"] or key), self.clock_minutes()))
-            return True
+            return self._refund_in_tx(key)
 
     def wallets(self) -> dict[str, dict[str, float]]:
         with self._lock:
@@ -360,14 +367,16 @@ class WorldServer:
 
     def _release(self, jid: str, ver: int, delay: float = 0, reason: str = "") -> None:
         with self.tx():
-            self.db.execute("UPDATE jobs SET lease_owner=NULL, lease_until=0, next_run_at=?, version=version+1, last_error=? WHERE id=?", (self.now_fn() + delay, reason or None, jid))
-            if reason: self.event(jid, "deferred", None, reason)
+            c = self.db.execute("UPDATE jobs SET lease_owner=NULL, lease_until=0, next_run_at=?, version=version+1, last_error=? WHERE id=? AND state='running' AND lease_owner=? AND version=?", (self.now_fn() + delay, reason or None, jid, self.worker_id, ver))
+            if c.rowcount == 1 and reason: self.event(jid, "deferred", None, reason)
 
     def _fail(self, jid: str, ver: int, w: dict, key: str, code: str, msg: str) -> dict[str, Any]:
         infra = code in ("provider_error", "no_provider", "font_missing", "reportlab_missing", "runtime", "too_large")
-        if infra: self.refund(key)
         with self.tx():
-            r = self._job_row(jid); retries = r["retries"] + (0 if infra else 1)
+            r = self._job_row(jid)
+            if not r or r["lease_owner"] != self.worker_id or r["state"] != "running" or r["version"] != ver: return {"ok": False, "reason": "stale"}
+            if infra: self._refund_in_tx(key)
+            retries = r["retries"] + (0 if infra else 1)
             infra_n = int(w.get("infraFails", 0)) + (1 if infra else 0); w["infraFails"] = infra_n if infra else 0
             if not infra and retries >= MAX_RETRIES: state, delay = "failed", 0
             else: state, delay = "running", BACKOFF_S[min((infra_n if infra else retries) - 1, len(BACKOFF_S) - 1)]
