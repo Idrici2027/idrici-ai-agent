@@ -393,20 +393,36 @@ class ConfirmRequest(BaseModel):
 
 def get_conversation_owner(
     x_owner_id: str | None = Header(default=None),
+    x_owner_signature: str | None = Header(default=None),
 ) -> str:
     """
-    Temporary single-user identity.
+    Resolve the data owner without trusting a client-controlled identifier.
 
-    The default owner is used when the app does not send X-Owner-ID.
-    This is not secure multi-user authentication.
+    The deployment is single-owner by default: ``X-Owner-ID`` is ignored,
+    which prevents one caller from selecting another caller's database. A
+    multi-owner deployment may set ``IDRICI_OWNER_SIGNING_KEY`` and have its
+    trusted auth gateway send an HMAC signature for ``X-Owner-ID``. The mobile
+    app never contains this signing key.
     """
-    owner_id = (x_owner_id or "default").strip()
+    signing_key = os.getenv("IDRICI_OWNER_SIGNING_KEY")
+    if not signing_key:
+        return "default"
+
+    owner_id = (x_owner_id or "").strip()
 
     if not owner_id or len(owner_id) > 128:
         raise HTTPException(
-            status_code=400,
-            detail="Invalid conversation owner",
+            status_code=401,
+            detail="Authenticated owner is required",
         )
+
+    expected = hmac.new(
+        signing_key.encode("utf-8"), owner_id.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    if not x_owner_signature or not hmac.compare_digest(
+        x_owner_signature, expected
+    ):
+        raise HTTPException(status_code=401, detail="Invalid owner signature")
 
     return owner_id
 
