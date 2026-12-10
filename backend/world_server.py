@@ -284,7 +284,11 @@ class WorldServer:
         with self.tx():
             if idem:
                 ex = self.db.execute("SELECT id FROM jobs WHERE id=?", ("job:" + idem,)).fetchone()
-                if ex: return ex["id"]
+                if ex:
+                    existing = self._job_row(ex["id"])
+                    if existing and existing["agent_id"] == agent_id and (kind is None or existing["kind"] == kind):
+                        return ex["id"]
+                    return None
             if self.db.execute("SELECT 1 FROM jobs WHERE agent_id=? AND state IN ('running','paused')", (agent_id,)).fetchone(): return None
             counts = {k: self.db.execute("SELECT COUNT(*) c FROM jobs WHERE agent_id=? AND kind=?", (agent_id, k)).fetchone()["c"] for k, *_ in spec}
             sel = next((s for s in spec if s[0] == kind), None) if kind else min(spec, key=lambda s: counts[s[0]])
@@ -508,7 +512,13 @@ class WorldServer:
             decoded.append((name, ext, f.get("role"), raw, f.get("pages")))
         pid = f"p:{wid}:v{ver}"
         with self.tx():
-            if self.db.execute("SELECT 1 FROM products WHERE id=?", (pid,)).fetchone(): return {"ok": True, "id": pid, "duplicate": True}
+            existing = self.db.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+            if existing:
+                old_files = [(f["name"], f["ext"], f["size"], f["sha256"]) for f in self.db.execute("SELECT name,ext,size,sha256 FROM product_files WHERE product_id=? ORDER BY name", (pid,))]
+                new_files = sorted((name, ext, len(raw), hashlib.sha256(raw).hexdigest()) for name, ext, _role, raw, _pages in decoded)
+                if existing["agent_id"] != aid or existing["work_id"] != wid or existing["title_norm"] != title_norm(title) or old_files != new_files:
+                    raise IntegrityError("idempotency_conflict", "المعرّف استُخدم سابقاً بمحتوى مختلف")
+                return {"ok": True, "id": pid, "duplicate": True}
             prevs = [dict(p) for p in self.db.execute("SELECT id,title,version,meta FROM products WHERE agent_id=?", (aid,))]
             best, best_id = 0.0, None
             for p in prevs:
@@ -553,41 +563,89 @@ class WorldServer:
 
 
 # ------------------------------------------------------------------ الراوتر (FastAPI) — يُنشأ عند الطلب
-def make_world_server_router(get_server: Callable[[], WorldServer], require_api_key: Callable[..., Any]):
-    from fastapi import APIRouter, Depends
+def make_world_server_router(get_server: Callable[..., WorldServer], require_api_key: Callable[..., Any],
+                             get_owner: Callable[..., str] | None = None,
+                             require_tick_key: Callable[[str | None], Any] | None = None):
+    from fastapi import APIRouter, Depends, Header, HTTPException
     from fastapi.responses import JSONResponse, Response
     router = APIRouter(dependencies=[Depends(require_api_key)])
+
+    def default_owner() -> str:
+        return "default"
+
+    owner_dependency = get_owner or default_owner
+
+    def server_for(owner_id: str) -> WorldServer:
+        # Backward-compatible router factory for existing direct tests/callers.
+        return get_server(owner_id) if get_owner is not None else get_server()
 
     def err(code: str, msg: str, status: int = 400): return JSONResponse({"ok": False, "error": {"code": code, "message": msg}}, status_code=status)
 
     @router.get("/world/server/state")
-    async def w_state(): return {"ok": True, **get_server().state()}
+    async def w_state(owner_id: str = Depends(owner_dependency)):
+        return {"ok": True, **server_for(owner_id).state()}
 
     @router.post("/world/server/tick")
-    async def w_tick(): return {"ok": True, **(await get_server().tick())}
+    async def w_tick(worker_key: str | None = Header(default=None, alias="X-World-Worker-Key"),
+                     owner_id: str = Depends(owner_dependency)):
+        if require_tick_key is not None:
+            result = require_tick_key(worker_key)
+            if hasattr(result, "__await__"):
+                await result
+        return {"ok": True, **(await server_for(owner_id).tick())}
 
     @router.get("/world/server/salaries")
-    async def w_salaries(agent: str | None = None): return {"ok": True, "salaries": get_server().salaries(agent), "nextPayday": get_server().next_payday()}
+    async def w_salaries(agent: str | None = None, owner_id: str = Depends(owner_dependency)):
+        server = server_for(owner_id)
+        return {"ok": True, "salaries": server.salaries(agent), "nextPayday": server.next_payday()}
 
     @router.get("/world/lab/jobs")
-    async def w_jobs(agent: str | None = None): return {"ok": True, "jobs": get_server().jobs(agent)}
+    async def w_jobs(agent: str | None = None, owner_id: str = Depends(owner_dependency)):
+        return {"ok": True, "jobs": server_for(owner_id).jobs(agent)}
+
+    @router.post("/world/lab/jobs")
+    async def w_start_job(req: dict, owner_id: str = Depends(owner_dependency)):
+        agent = req.get("agentId")
+        kind = req.get("kind")
+        idem = req.get("idempotencyKey")
+        if not isinstance(agent, str) or agent not in ROSTER:
+            return err("bad_agent", "معرّف وكيل غير صالح")
+        if kind is not None and (not isinstance(kind, str) or kind not in {x[0] for x in KINDS[agent]}):
+            return err("bad_kind", "نوع مشروع غير صالح")
+        if not isinstance(idem, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", idem):
+            return err("bad_idempotency_key", "مفتاح التكرار غير صالح")
+        server = server_for(owner_id)
+        existed = any(j["id"] == "job:" + idem for j in server.jobs())
+        jid = server.start_job(agent, kind, idem)
+        if jid is None:
+            return err("job_conflict", "للوكيل مشروع نشط أو أن المفتاح استُخدم لطلب مختلف", 409)
+        job = next((j for j in server.jobs(agent) if j["id"] == jid), None)
+        return {"ok": True, "job": job, "duplicate": existed}
+
+    @router.get("/world/lab/jobs/{jid}/events")
+    async def w_job_events(jid: str, owner_id: str = Depends(owner_dependency)):
+        server = server_for(owner_id)
+        if not any(j["id"] == jid for j in server.jobs()):
+            return err("job_not_found", "المهمة غير موجودة", 404)
+        return {"ok": True, "events": server.job_events(jid)}
 
     @router.post("/world/lab/jobs/{jid}/{action}")
-    async def w_job_action(jid: str, action: str):
-        return {"ok": True} if get_server().control(jid, action) else err("bad_action", "إجراء غير ممكن لحالة المهمة", 409)
+    async def w_job_action(jid: str, action: str, owner_id: str = Depends(owner_dependency)):
+        return {"ok": True} if server_for(owner_id).control(jid, action) else err("bad_action", "إجراء غير ممكن لحالة المهمة", 409)
 
     @router.get("/world/library")
-    async def w_library(agent: str | None = None, since: float = 0.0): return {"ok": True, "products": get_server().library(agent, since)}
+    async def w_library(agent: str | None = None, since: float = 0.0, owner_id: str = Depends(owner_dependency)):
+        return {"ok": True, "products": server_for(owner_id).library(agent, since)}
 
     @router.get("/world/library/file")
-    async def w_file(product: str, name: str):
-        try: raw, mime = get_server().read_file(product, name)
+    async def w_file(product: str, name: str, owner_id: str = Depends(owner_dependency)):
+        try: raw, mime = server_for(owner_id).read_file(product, name)
         except IntegrityError as e: return err(e.code, str(e), 404 if e.code in ("not_found", "file_missing") else 409)
         return Response(raw, media_type=mime, headers={"X-Content-SHA256": hashlib.sha256(raw).hexdigest(), "Cache-Control": "private, max-age=0"})
 
     @router.post("/world/library/upload")
-    async def w_upload(req: dict):
-        try: return {"ok": True, **get_server().ingest_product(req)}
-        except IntegrityError as e: return err(e.code, str(e), 409 if e.code == "duplicate_product" else 400)
+    async def w_upload(req: dict, owner_id: str = Depends(owner_dependency)):
+        try: return {"ok": True, **server_for(owner_id).ingest_product(req)}
+        except IntegrityError as e: return err(e.code, str(e), 409 if e.code in ("duplicate_product", "idempotency_conflict") else 400)
 
     return router

@@ -1,10 +1,13 @@
 import asyncio
 import base64
 import binascii
+import hashlib
 import hmac
+import json
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
@@ -3748,7 +3751,8 @@ app.include_router(_make_world_lab_router(
 # IDRICI_WORLD_DATA_DIR / IDRICI_WORLD_DB_PATH تحدّدان مكان التخزين (على Render يجب أن يكون على persistent disk وإلا يُمحى عند كل نشر).
 from world_server import WorldServer as _WorldServer, make_world_server_router as _make_world_server_router  # noqa: E402
 
-_world_server: "_WorldServer | None" = None
+_world_servers: dict[str, "_WorldServer"] = {}
+_world_servers_lock = threading.RLock()
 _world_worker_task: "asyncio.Task | None" = None
 
 
@@ -3758,13 +3762,85 @@ async def _world_gen(messages: list[dict[str, str]]) -> str:
     return res["text"]
 
 
-def get_world_server() -> "_WorldServer":
-    global _world_server
-    if _world_server is None:
-        base = os.getenv("IDRICI_WORLD_DATA_DIR") or str(Path(str(get_store().path)).resolve().parent / "world_data")
-        Path(base).mkdir(parents=True, exist_ok=True)
-        _world_server = _WorldServer(os.getenv("IDRICI_WORLD_DB_PATH") or str(Path(base) / "world.db"), base, gen=_world_gen)
-    return _world_server
+def _world_base_dir() -> Path:
+    base = Path(os.getenv("IDRICI_WORLD_DATA_DIR") or str(Path(str(get_store().path)).resolve().parent / "world_data")).resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _world_owner_key(owner_id: str) -> str:
+    return hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:32]
+
+
+def _remember_world_owner(base: Path, owner_id: str) -> None:
+    """Persistent index lets a single configured worker resume owners after restart."""
+    path = base / "owners.json"
+    key = _world_owner_key(owner_id)
+    with _world_servers_lock:
+        try:
+            owners = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            if not isinstance(owners, dict): owners = {}
+        except Exception:
+            owners = {}
+        if owners.get(key) == owner_id: return
+        owners[key] = owner_id
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(owners, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def _known_world_owners(base: Path) -> list[str]:
+    try:
+        owners = json.loads((base / "owners.json").read_text(encoding="utf-8"))
+        if isinstance(owners, dict):
+            return [x for x in owners.values() if isinstance(x, str) and 0 < len(x) <= 128]
+    except Exception:
+        pass
+    return []
+
+
+def get_world_server(owner_id: str = "default") -> "_WorldServer":
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+        raise HTTPException(status_code=400, detail="Invalid world owner")
+    owner_id = owner_id.strip()
+    with _world_servers_lock:
+        if owner_id in _world_servers: return _world_servers[owner_id]
+        base = _world_base_dir()
+        if owner_id == "default":
+            data_dir = base
+            db_path = Path(os.getenv("IDRICI_WORLD_DB_PATH") or str(base / "world.db"))
+        else:
+            # Separate database and file tree per existing conversation owner.
+            data_dir = base / "owners" / _world_owner_key(owner_id)
+            data_dir.mkdir(parents=True, exist_ok=True)
+            db_path = data_dir / "world.db"
+            _remember_world_owner(base, owner_id)
+        server = _WorldServer(db_path, data_dir, gen=_world_gen)
+        _world_servers[owner_id] = server
+        return server
+
+
+async def _run_world_workers(interval: float) -> None:
+    """Tick known owner databases; SQLite leases fence concurrent worker processes."""
+    base = _world_base_dir()
+    while True:
+        owner_ids = ["default", *_known_world_owners(base)]
+        try:
+            await asyncio.gather(*(get_world_server(owner).tick() for owner in dict.fromkeys(owner_ids)),
+                                 return_exceptions=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"WORLD WORKER tick failed: {type(exc).__name__}: {str(exc)[:160]}", flush=True)
+        await asyncio.sleep(interval)
+
+
+def _require_world_tick_key(worker_key: str | None) -> None:
+    expected = os.getenv("IDRICI_WORLD_TICK_KEY")
+    if not expected:
+        raise HTTPException(status_code=503, detail="World tick endpoint is disabled; configure IDRICI_WORLD_TICK_KEY")
+    if not worker_key or not hmac.compare_digest(worker_key, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized world worker")
 
 
 @app.on_event("startup")
@@ -3772,7 +3848,7 @@ async def start_world_worker() -> None:
     global _world_worker_task
     if os.getenv("IDRICI_WORLD_WORKER", "").lower() in ("1", "true", "yes") and _world_worker_task is None:
         interval = max(5.0, float(os.getenv("IDRICI_WORLD_TICK_SECONDS", "30")))
-        _world_worker_task = asyncio.create_task(get_world_server().run_forever(interval))
+        _world_worker_task = asyncio.create_task(_run_world_workers(interval))
         print(f"WORLD WORKER: tick every {interval:g}s", flush=True)
     else:
         print("WORLD WORKER: off (set IDRICI_WORLD_WORKER=1 or call POST /world/server/tick from cron)", flush=True)
@@ -3782,8 +3858,17 @@ async def start_world_worker() -> None:
 async def stop_world_worker() -> None:
     global _world_worker_task
     if _world_worker_task is not None:
-        _world_worker_task.cancel()
+        task = _world_worker_task
+        task.cancel()
         _world_worker_task = None
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    for server in _world_servers.values():
+        try: server.db.close()
+        except Exception: pass
 
 
-app.include_router(_make_world_server_router(get_world_server, require_api_key))
+app.include_router(_make_world_server_router(
+    get_world_server, require_api_key, get_conversation_owner, _require_world_tick_key))
