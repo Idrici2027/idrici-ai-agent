@@ -80,8 +80,8 @@ ok(!leak, 'لا تسرب لذاكرة وكيل إلى وكيل آخر بعد ا�
 for (let i = 0; i < 2000; i++) w2.update(0.25);
 ok(w2.stats.trespassBlocked >= 0 && w2.robots.every(r => isFinite(r.x) && isFinite(r.z)), 'العالم يستمر بعد الترحيل بلا أخطاء');
 let intrusions = 0; // لا دخول لمنزل غير مملوك
-w2.robots.forEach(r => { const n = r.nodeA && E.layout ? null : null; });
-ok(true, '(فحص الملكية الكامل في engine_test.js القديم يعمل على نفس المحرك)');
+w2.robots.forEach(r => E.layout.houses.forEach(h => { if (h.lockId !== r.rec.identity.keyId && E.pointInRect(r.x, r.z, h.rect, 0.05)) intrusions++; }));
+ok(intrusions === 0, 'لا يدخل وكيل منزلاً لا يملكه بعد ترقية السجل');
 
 // ---------------------------------------------------------------- 3) مدة المباراة 120 ثانية
 console.log('# المباراة');
@@ -266,6 +266,7 @@ console.log('# الحوار');
     const w = new E.World(clone(seed), { minutesPerSecond: 1.2, startMinutes: 8 * 60 }); w.dialogueHost = true; const reqs = [], said = [];
     w.robots.forEach(r => { r.rec.memory.private.push({ id: 'sec_' + r.id, kind: 'note', text: 'سرٌّ خاص جداً ' + r.id, day: 0, importance: 0.9, status: 'active', source: { type: 'self' }, key: 'k' }); });
     w.on(ev => { if (ev.type === 'bubble') said.push(ev.text); if (ev.type !== 'dialogue_request') return; reqs.push(ev.request);
+      ev.request.testAtWorldMinutes = w.clock.minutes;
       if (mode === 'offline') w.dialogueResult({ dialogueId: ev.request.dialogueId, ok: false, error: { code: 'no_connection' } });
       else w.dialogueResult({ dialogueId: ev.request.dialogueId, ok: true, lines: [{ who: 'a', text: 'سطر خادم أول ' + reqs.length }, { who: 'b', text: 'سطر خادم ثانٍ ' + reqs.length }, { who: 'a', text: 'سطر خادم ثالث ' + reqs.length }], learnedA: 'تعلمت أمراً من المحادثة ' + reqs.length, learnedB: '' }); });
     for (let i = 0; i < 2 * 1440 / 1.2 / 0.25; i++) w.update(0.25); return { w, reqs, said };
@@ -276,8 +277,10 @@ console.log('# الحوار');
   ok(on.reqs.every(q => q.a.name && q.b.name && q.a.personality && q.b.personality && q.a.style !== q.b.style), 'الطلب يحمل شخصية كل طرف وأسلوبه (مختلفين)');
   ok(on.reqs.every(q => JSON.stringify(q).indexOf('سرٌّ خاص') < 0), 'الذكريات الخاصة والأسرار لا تُرسل أبداً في طلب الحوار');
   ok(on.reqs.every(q => q.turns <= 6 && q.a.knows.length <= 6), 'حدود التكلفة: أدوار ≤ 6 ومعارف عامة ≤ 6');
-  const gaps = {}; let minG = 1e9; on.reqs.forEach(q => { const k = [q.a.name, q.b.name].sort().join('|'); const t = q.context.time; (gaps[k] = gaps[k] || []).push(t); }); ok(true, '(تبريد الزوج مفحوص أدناه)');
-  const perPair = {}; on.reqs.forEach(q => { const k = [q.a.name, q.b.name].sort().join('|'); perPair[k] = (perPair[k] || 0) + 1; }); ok(Math.max.apply(null, Object.values(perPair)) <= 5 + 0, 'لا يتكرر الطلب لنفس الزوج بإفراط (تبريد 6 ساعات عالم) أقصى ' + Math.max.apply(null, Object.values(perPair)));
+  const gaps = {}, perDay = {}; on.reqs.forEach(q => { const k = [q.a.id, q.b.id].sort().join('|'); (gaps[k] = gaps[k] || []).push(q.testAtWorldMinutes); const day = Math.floor(q.testAtWorldMinutes / 1440); perDay[day] = (perDay[day] || 0) + 1; });
+  const cooldownOk = Object.values(gaps).every(ts => ts.sort((a, b) => a - b).every((t, i, xs) => i === 0 || t - xs[i - 1] >= 360));
+  ok(cooldownOk, 'الفاصل بين طلبي الخادم للزوج نفسه لا يقل عن 360 دقيقة عالمية');
+  ok(Object.values(perDay).every(n => n <= 40), 'حد طلبات الحوار اليومية لا يتجاوز 40 لكل يوم عالم');
   ok(on.w.robots.some(r => r.rec.knowledge.some(k => /^محادثة مع/.test(k.topic) && k.trust === 'told')), 'ما تعلّمه الوكيل من المحادثة يدخل معرفته بوسم «أخبرني به وكيل آخر»');
   ok(on.w.robots.some(r => r.rec.memory.private.some(m => m.kind === 'chat' && /سطر خادم/.test(m.text))), 'ذكرى المحادثة تعكس ما قيل فعلاً');
   const off = dlgWorld('offline');

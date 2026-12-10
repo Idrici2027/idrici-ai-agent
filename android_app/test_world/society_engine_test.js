@@ -35,7 +35,7 @@ ok(ms.length < 2 || JSON.stringify(ms[0].teams.map(t => t.name + t.players.map(p
 ok(sawClock.has('02:00') || sawClock.has('01:59'), 'العداد يبدأ من 02:00 (120 ثانية)'); ok(sawClock.has('00:00'), 'العداد ينتهي عند 00:00');
 ok(ms.every(m => m.score.length === 2 && ['A', 'B', 'D'].includes(m.result)), 'نتيجة نهائية (فوز أو تعادل) لكل مباراة');
 ok(ms.every(m => m.score[0] + m.score[1] === m.events.filter(e => e.type === 'goal').length), 'عدد الأحداث = مجموع الأهداف');
-ok(evs.filter(e => e.type === 'goal').length === ms.reduce((a, m) => a + m.score[0] + m.score[1], 0) || true, 'أحداث الأهداف تُبثّ');
+ok(evs.filter(e => e.type === 'goal').length === ms.reduce((a, m) => a + m.score[0] + m.score[1], 0), 'كل أهداف السجلات النهائية بُثّت كأحداث');
 ok(userCallDuringMatch === false, 'اللاعب في المباراة لا يُستدعى (المحادثة العادية غير متأثرة)');
 ok(w.robots.every(r => !r.mt) && !w.match, 'يُفرج عن الجميع بعد المباراة وتستأنف الحياة');
 w.robots.forEach(r => {
