@@ -17,6 +17,16 @@ let w = mk(); let r = Lab.applyServerSync(w, { ok: false, error: { code: 'no_con
 ok(r.ok === false && Lab.serverView(w).mode === 'offline' && Lab.serverView(w).failedSyncs === 1, 'فشل الشبكة يُسجَّل offline بصدق');
 ok(Lab.applyServerSync(w, { ok: true, state: {} }).ok === false && Lab.applyServerSync(w, null).ok === false, 'حمولة تالفة تُرفض ولا ترمي');
 
+// 1b) فشل خدمة فرعية لا يمحو الخدمات التي نجحت في الدورة نفسها.
+w = mk();
+r = Lab.applyServerSync(w, payload({
+  salariesOk: false, jobsOk: true, jobs: [{ id: 'job:lina:1:x', agentId: 'lina', state: 'running', stage: 'research' }],
+  libraryOk: false, partialErrors: { salaries: 'timeout', library: 'timeout' }
+}));
+ok(r.ok && Lab.serverView(w).mode === 'server', 'فشل الرواتب/المكتبة لا يحوّل حالة الساعة إلى offline');
+ok(Lab.serverView(w).jobs.length === 1 && Lab.serverView(w).jobs[0].agentId === 'lina', 'تُدمج المهام الناجحة رغم فشل المكتبة');
+ok(Lab.serverView(w).lastError && Lab.serverView(w).lastError.code === 'partial_sync', 'يظهر فشل جزئي دون إسقاط بقية المزامنة');
+
 // 2) وضع الخادم: نبضة حديثة ⇒ server؛ قديمة ⇒ idle_server
 w = mk(); r = Lab.applyServerSync(w, payload());
 ok(r.ok && r.mode === 'server' && Lab.serverMode(w), 'نبضة حديثة ⇒ mode=server');
