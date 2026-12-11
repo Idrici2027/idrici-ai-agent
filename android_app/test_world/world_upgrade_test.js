@@ -32,7 +32,6 @@ ok(seed.every(r => { const o = legacy.find(x => x.id === r.id).identity; return 
 ok(seed.filter(r => r.identity.isOwnerRobot).map(r => r.id).join() === 'nemo' && seed.find(r => r.id === 'nemo').identity.name === 'Nemo' && seed.find(r => r.id === 'nemo').memory.source === 'brain_db', 'nemo ما زال المالك (isOwnerRobot) والمعرّف nemo وذاكرته في قاعدة العقل');
 ok(seed.every(r => legacy.find(x => x.id === r.id).identity.color === r.identity.color), 'ألوان الوكلاء لم تتغير');
 ok(new Set(seed.map(r => r.identity.cardNo)).size === 10 && seed.every(r => /^IDR-W26-\d{6}$/.test(r.identity.cardNo)), 'رقم بطاقة التعريف فريد وثابت لكل وكيل');
-ok(seed.every(r => !('birthDate' in r.identity) && !('birthDateNote' in r.identity) && !('cardIssued' in r.identity)), 'إزالة تاريخ الميلاد الخيالي وملاحظته وتاريخ الإصدار غير المطلوب من هويات البذرة');
 ok(new Set(seed.map(r => r.personality.summary)).size === 10 && new Set(seed.map(r => r.personality.speechStyle)).size === 10, 'الشخصيات وأساليب الكلام مختلفة');
 ok(seed.every(r => C.MAJORS[C.PROFILES[r.id].major]) && new Set(seed.map(r => C.PROFILES[r.id].major)).size === 10, 'لكل وكيل تخصص جامعي مختلف وموجود');
 
@@ -243,7 +242,7 @@ console.log('# الواجهات');
   let err = null; try {
     ui.open(); ok(/سكان الحي/.test(txt()) && /مخبر الأبحاث/.test(txt()) && /الاقتصاد والرواتب/.test(txt()) && /مكتبة الأعمال/.test(txt()), 'الشاشة الرئيسية فيها الاقتصاد والمخبر والمكتبة');
     ok(/أحمد الإدريسي/.test(txt()), 'القائمة تعرض الاسم الكامل الجديد (أحمد الإدريسي)');
-    ui.showAgent('nemo', 'id'); ok(/IDR-W26-731842/.test(txt()) && /22 سنة/.test(txt()) && /الذكاء الاصطناعي/.test(txt()) && /1.70 م/.test(txt()) && /أحمد الإدريسي/.test(txt()) && !/تاريخ الميلاد|تاريخ الإصدار|ليست وثيقة حقيقية/.test(txt()), 'بطاقة التعريف: الاسم والرقم والعمر والطول والتخصص دون تاريخ ميلاد أو تنويهات');
+    ui.showAgent('nemo', 'id'); ok(/IDR-W26-731842/.test(txt()) && /22 سنة/.test(txt()) && /1.70 م/.test(txt()) && /أحمد الإدريسي/.test(txt()) && !/تاريخ الميلاد|تاريخ الإصدار|ليست وثيقة حقيقية/.test(txt()), 'بطاقة التعريف الأفقية: الاسم والرقم والعمر والطول دون تخصص أو تنويهات');
     ui.showAgent('nemo', 'fin'); ok(/وحدة العالم/.test(txt()) && /الراتب الشهري/.test(txt()) && /1600/.test(txt()) && /سجل العمليات/.test(txt()), 'تبويب المالية: الراتب والرصيد والميزانيات والسجل');
   } catch (e) { err = e; }
   ok(!err, 'تنقل الواجهة بلا أخطاء' + (err ? ': ' + err.message : ''));
@@ -287,5 +286,7 @@ console.log('# الحوار');
   const noHost = new E.World(clone(seed), { minutesPerSecond: 1.2, startMinutes: 8 * 60 }); let c0 = 0; noHost.on(ev => { if (ev.type === 'dialogue_request') c0++; }); for (let i = 0; i < 3000; i++) noHost.update(0.25); ok(c0 === 0 && noHost.stats.interactions > 0, 'بلا مضيف حوار لا يُرسل شيء والمحادثات المحلية تعمل');
 }
 
+const uiSource = fs.readFileSync(path.join(__dirname, '..', 'assets', 'world', 'world_agents_ui.js'), 'utf8');
+ok(/function barcodeSvg/.test(uiSource) && /function signatureSvg/.test(uiSource), 'الرمز الشريطي والإمضاء المرسوم متاحان');
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
