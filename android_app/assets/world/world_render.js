@@ -667,6 +667,10 @@
       labResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world) { var out = E.lab.applyResult(world, r); world.societyDirty = true; return JSON.stringify(out); } } catch (e) { bridge('error:lab:' + (e && e.message)); } return '{}'; },
       dialogueResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world && world.dialogueResult) world.dialogueResult(r); } catch (e) { bridge('error:dlg:' + (e && e.message)); } },
       openFile: function (rel) { bridge('libopen:' + rel); },
+      // الخادم الدائم: Flutter يجلب JSON الخادم ويمرّره هنا؛ الدمج والتحقق في E.lab (قابل للاختبار بلا WebView)
+      serverSync: function (json) { try { var p = typeof json === 'string' ? JSON.parse(json) : json; if (world) return JSON.stringify(E.lab.applyServerSync(world, p)); } catch (e) { bridge('error:srv:' + (e && e.message)); } return '{}'; },
+      serverUploadResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world) return E.lab.applyUploadResult(world, r); } catch (e) { bridge('error:srvup:' + (e && e.message)); } return false; },
+      serverFileResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world) return JSON.stringify(E.lab.applyFileResult(world, r)); } catch (e) { bridge('error:srvfile:' + (e && e.message)); } return '{}'; },
       labView: function () { return world ? E.lab.view(world) : null; },
       flushMind: flushMind,
       _state: function () { return { world: world, cam: cam, selected: selected }; },

@@ -130,6 +130,7 @@
     // طلب معلق منتهٍ → فشل بإعادة محاولة
     var w = a.active ? byId(world, a.active) : null;
     if (w && w.run.pending && now - w.run.pending.at > PENDING_TIMEOUT) fail(world, w, 'timeout');
+    if (!w && (serverMode(world) || serverBusy(world, rec.id))) return null; // الخادم الدائم هو مصدر الحقيقة للمشاريع الجديدة: لا مشروع محلي منافس
     if (!w) { if (a.stats.done + a.stats.failed >= 0) w = startProject(world, rec); if (!w) return null; }
     var run = w.run;
     if (w.status === 'stopped' || w.status === 'failed' || w.status === 'done') { a.active = null; return null; }
@@ -270,6 +271,151 @@
     while (guard++ < 50) { var nx = L.filter(function (x) { return x.prevVersionId === cur.id; })[0]; if (!nx) break; out.push(nx); cur = nx; } return out;
   }
 
+
+  // ====================================================================================================================
+  // الخادم الدائم (backend/world_server.py): مصدر الحقيقة للمشاريع الجديدة والمنتجات والرواتب والساعة.
+  // Flutter ينقل JSON الخادم كما هو (GET state/salaries/lab/jobs/library) إلى serverSync؛ هذه الدوال تتحقق وتدمج دون حذف أي شيء محلي.
+  //  - لا ساعة خادمية تتقدم (لا عامل/cron) ⇒ mode='idle_server' ويستمر المخبر المحلي القديم كما كان.
+  //  - الخادم يتقدم ⇒ mode='server': لا تبدأ مشاريع محلية جديدة (المشاريع المحلية الجارية تُكمل ولا تُفقد).
+  //  - منتج الخادم يُدمج مرة واحدة (المفتاح serverProductId)، ومنتج رفعه الهاتف يُربط بعمله المحلي (workId) فلا يتكرر.
+  // ====================================================================================================================
+  var SERVER_FRESH_S = 600;       // آخر نبضة خادمية أقدم من هذا ⇒ العامل غير نشط
+  var UPLOAD_MAX_TRIES = 4;
+  var UPLOAD_PERMANENT = { duplicate_product: 1, idempotency_conflict: 1, bad_payload: 1, bad_file: 1, bad_base64: 1, sha256_mismatch: 1, invalid_file: 1, local_missing: 1, local_mismatch: 1 };
+  var JOB_STATE_AR = { running: 'جارية', paused: 'متوقفة مؤقتاً', stopped: 'متوقفة', failed: 'فاشلة', done: 'مكتملة' };
+
+  function srvRec(world) { var L = ensureLab(world.society); if (!L.server || typeof L.server !== 'object') L.server = { mode: 'unknown', ok: false, at: null, jobs: [], wallets: {}, lastError: null, failedSyncs: 0, prevMinutes: null }; return L.server; }
+  function serverMode(world) { var L = world && world.society && world.society.lab; return !!(L && L.server && L.server.mode === 'server'); }
+  /** هل للوكيل مهمة خادمية غير منتهية (تمنع بدء مشروع محلي حتى لو انقطع الخادم الآن)؟ */
+  function serverBusy(world, agentId) {
+    var L = world && world.society && world.society.lab; if (!L || !L.server || !Array.isArray(L.server.jobs)) return false;
+    return L.server.jobs.some(function (j) { return j && j.agentId === agentId && (j.state === 'running' || j.state === 'paused'); });
+  }
+  function fin(v) { return typeof v === 'number' && isFinite(v); }
+  function str(v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; }
+  function safeJob(j) {
+    if (!j || typeof j !== 'object' || typeof j.id !== 'string' || typeof j.agentId !== 'string') return null;
+    return { id: str(j.id, 160), agentId: str(j.agentId, 40), kind: str(j.kind, 60), state: str(j.state, 20), stage: str(j.stage, 20), stageIdx: fin(j.stageIdx) ? j.stageIdx : 0, chunk: fin(j.chunk) ? j.chunk : 0, retries: fin(j.retries) ? j.retries : 0,
+      title: str(j.title, 200) || null, lastError: j.lastError ? str(String(j.lastError), 200) : null, productId: typeof j.productId === 'string' ? str(j.productId, 160) : null, version: fin(j.version) ? j.version : 1, nextRunAt: fin(j.nextRunAt) ? j.nextRunAt : 0 };
+  }
+  function safeSources(list) {
+    return (Array.isArray(list) ? list : []).filter(function (x) { return x && typeof x === 'object'; }).slice(0, 20).map(function (x) {
+      return { title: str(x.title, 200), author: x.author ? str(String(x.author), 120) : '', publishedAt: x.publishedAt ? str(String(x.publishedAt), 40) : '', url: str(x.url, 400), accessedAt: x.accessedAt ? str(String(x.accessedAt), 40) : '', verified: x.verified === true };
+    });
+  }
+  function safeFile(f) {
+    if (!f || typeof f !== 'object' || typeof f.name !== 'string' || typeof f.ext !== 'string' || !/^[a-f0-9]{64}$/.test(String(f.sha256 || ''))) return null;
+    return { name: str(f.name, 120), ext: str(f.ext, 6).toLowerCase(), role: f.role ? str(String(f.role), 20) : 'main', size: fin(f.size) && f.size >= 0 ? f.size : 0, sha256: f.sha256, pages: fin(f.pages) ? f.pages : null };
+  }
+
+  /** يدمج منتجات الخادم في المكتبة المحلية. لا حذف ولا استبدال لملف محلي؛ يعيد {added, updated, linked, skipped}. */
+  function mergeProducts(world, products) {
+    var L = ensureLab(world.society), out = { added: 0, updated: 0, linked: 0, skipped: 0 };
+    (Array.isArray(products) ? products : []).forEach(function (pr) {
+      if (!pr || typeof pr !== 'object' || typeof pr.id !== 'string' || pr.id.length > 160 || typeof pr.agentId !== 'string' || !world.byId[pr.agentId] || typeof pr.title !== 'string' || !pr.title.trim()) { out.skipped++; return; }
+      var files = (Array.isArray(pr.files) ? pr.files : []).map(safeFile).filter(Boolean);
+      if (!files.length) { out.skipped++; return; }
+      var ex = null, i;
+      for (i = 0; i < L.library.length; i++) { var c = L.library[i]; if (c.serverProductId === pr.id || c.id === 'srv:' + pr.id) { ex = c; break; } }
+      if (!ex && typeof pr.workId === 'string' && pr.origin === 'client_sync') { var lw = byId(world, pr.workId); if (lw && lw.agentId === pr.agentId && !lw.serverProductId) ex = lw; }
+      var srcs = safeSources(pr.sources), status = pr.verification === 'sources_verified' ? 'verified' : (srcs.length ? 'unverified' : 'none');
+      if (ex && ex.origin !== 'server') { // عمل محلي أُرسل إلى الخادم: نربطه فقط ونحفظ ملفاته ومساراتها كما هي
+        ex.serverProductId = pr.id; ex.serverSyncedAt = world.clock.minutes; ex.evidenceLevel = str(pr.evidenceLevel, 30) || ex.evidenceLevel || null; ex.serverVerification = str(pr.verification, 30) || null;
+        delete ex.uploadError; out.linked++; touch(world, ex.agentId); return;
+      }
+      var rec = world.byId[pr.agentId].rec, ident = rec.identity || {};
+      var prev = typeof pr.supersedes === 'string' && pr.supersedes ? 'srv:' + pr.supersedes : null;
+      var base = { id: 'srv:' + pr.id, serverProductId: pr.id, origin: 'server', agentId: pr.agentId, agentName: ident.fullNameAr || ident.nameAr || pr.agentId, specialty: ident.specialty || '', title: str(pr.title, 200), description: str(pr.description, 2000), summary: str(pr.summary, 600),
+        keywords: [], kind: str(pr.kind, 60), kindAr: str(pr.kindAr, 80) || str(pr.kind, 60), field: null, exts: files.map(function (f) { return f.ext; }), ext: files[0].ext, productState: str(pr.productState, 30) || 'document', evidenceLevel: str(pr.evidenceLevel, 30) || 'draft', serverVerification: str(pr.verification, 30) || null,
+        status: 'done', stage: 'done', progress: 1, version: fin(pr.version) && pr.version >= 1 ? pr.version : 1, prevVersionId: prev && byId(world, prev) ? prev : null, relatedIds: [], similarity: null,
+        sources: srcs, sourcesStatus: status, review: null, issues: [], lessons: [], notes: pr.notes ? str(String(pr.notes), 600) : '', apk: pr.apk && typeof pr.apk === 'object' ? { built: pr.apk.built === true, reason: str(String(pr.apk.reason || ''), 200) } : null,
+        createdAt: fin(pr.worldMinutes) ? round(pr.worldMinutes, 1) : round(world.clock.minutes, 1), startedAt: fin(pr.worldMinutes) ? round(pr.worldMinutes, 1) : round(world.clock.minutes, 1), finishedAt: fin(pr.worldMinutes) ? round(pr.worldMinutes, 1) : round(world.clock.minutes, 1),
+        stageLog: [], run: { stageIdx: STAGES.length - 1, chunk: 0, chunksTotal: 0, revisions: 0, retries: 0, nextRunAt: 0, pending: null, content: [], spot: null, plan: null, proposeTries: 0, avoid: [], blocked: null, lastError: null } };
+      var prevFiles = ex ? (ex.file ? [ex.file] : []).concat(ex.files || []) : [];
+      base.files = files.map(function (f) { // نحتفظ بمسار نسخة سبق تنزيلها والتحقق منها (نفس البصمة فقط)
+        var old = prevFiles.filter(function (o) { return o.name === f.name && o.sha256 === f.sha256 && o.path; })[0];
+        return { name: f.name, ext: f.ext, role: f.role, size: f.size, sha256: f.sha256, pages: f.pages, path: old ? old.path : null, remote: !old };
+      });
+      var main = base.files.filter(function (f) { return f.role === 'main'; })[0] || base.files[0];
+      base.file = main; base.files = base.files.filter(function (f) { return f !== main; });
+      if (ex) { var k; for (k in base) if (k !== 'id') ex[k] = base[k]; out.updated++; touch(world, ex.agentId); }
+      else { L.library.push(base); out.added++; touch(world, base.agentId); }
+    });
+    return out;
+  }
+
+  /** يطبّق نتيجة جلب الخادم. payload = {ok, at, state, salaries, jobs, products, error}. يعيد ملخصاً + uploads (أعمال محلية تنتظر الرفع). */
+  function applyServerSync(world, p) {
+    var S = srvRec(world), L = ensureLab(world.society);
+    if (!p || typeof p !== 'object' || p.ok !== true || !p.state || typeof p.state !== 'object' || !fin(p.state.worldMinutes)) {
+      S.ok = false; S.failedSyncs = (S.failedSyncs || 0) + 1; S.mode = 'offline';
+      S.lastError = { code: str(p && p.error && p.error.code, 40) || 'bad_payload', message: str(p && p.error && p.error.message, 200), at: round(world.clock.minutes, 1) };
+      touch(world, null); return { ok: false, mode: S.mode, error: S.lastError };
+    }
+    var st = p.state, info = st.server && typeof st.server === 'object' ? st.server : null, alive;
+    if (info && fin(info.tickAgeSeconds)) alive = info.tickAgeSeconds <= SERVER_FRESH_S;
+    else alive = fin(S.prevMinutes) && st.worldMinutes > S.prevMinutes; // خادم أقدم بلا حقل العمر: نقارن تقدّم الساعة بين مزامنتين
+    S.prevMinutes = st.worldMinutes;
+    S.ok = true; S.lastError = null; S.at = fin(p.at) ? p.at : null; S.mode = alive ? 'server' : 'idle_server';
+    S.worldMinutes = st.worldMinutes; S.nextPayday = st.nextPayday && typeof st.nextPayday === 'object' ? { period: str(st.nextPayday.period, 10), inWorldDays: fin(st.nextPayday.inWorldDays) ? st.nextPayday.inWorldDays : null, approxRealHours: fin(st.nextPayday.approxRealHours) ? st.nextPayday.approxRealHours : null } : null;
+    S.tickAgeSeconds = info && fin(info.tickAgeSeconds) ? info.tickAgeSeconds : null; S.canGenerate = info ? info.canGenerate === true : null;
+    S.jobs = (Array.isArray(p.jobs) ? p.jobs : []).map(safeJob).filter(Boolean).slice(-200);
+    var wl = {}; if (st.wallets && typeof st.wallets === 'object') Object.keys(st.wallets).forEach(function (k) { var x = st.wallets[k]; if (world.byId[k] && x && fin(x.balance) && fin(x.work) && fin(x.research) && fin(x.savings)) wl[k] = { balance: x.balance, work: x.work, research: x.research, savings: x.savings }; });
+    S.wallets = wl;
+    var sum = { ok: true, mode: S.mode, salaries: 0, mirrored: 0 };
+    world.robots.forEach(function (r) {
+      var rec = r.rec; Econ.ensure(world, rec);
+      var ap = Econ.applyServerSalaries(world, rec, Array.isArray(p.salaries) ? p.salaries : []); if (ap.applied.length) { sum.salaries += ap.applied.length; touch(world, r.id); }
+      var w = wl[r.id], a = agentState(world, r.id);
+      // ميزانيتا العمل/البحث تُصرفان من محفظة الخادم للمشاريع الخادمية: تُعكس محلياً فقط حين لا مشروع محلي جارٍ (حتى لا تُمحى مصروفات محلية)
+      if (S.mode === 'server' && w && !a.active) {
+        var e = rec.econ;
+        if (Math.abs(e.budgets.work - w.work) > 0.05 || Math.abs(e.budgets.research - w.research) > 0.05) { e.budgets.work = round(w.work, 1); e.budgets.research = round(w.research, 1); sum.mirrored++; touch(world, r.id); }
+      }
+    });
+    sum.products = mergeProducts(world, p.products);
+    sum.uploads = S.mode === 'server' || S.mode === 'idle_server' ? uploadCandidates(world, 2) : [];
+    logEv(world, 'مزامنة الخادم: ' + (S.mode === 'server' ? 'نشط' : 'متصل لكن بلا عامل') + ' · رواتب ' + sum.salaries + ' · منتجات جديدة ' + sum.products.added + ' · مرتبطة ' + sum.products.linked);
+    world.societyDirty = true; return sum;
+  }
+
+  /** أعمال محلية منجزة لم تصل الخادم بعد (ملفاتها على الجهاز بالبصمة المسجّلة). حدّ أقصى n لكل دورة. */
+  function uploadCandidates(world, n) {
+    var L = ensureLab(world.society), out = [];
+    for (var i = 0; i < L.library.length && out.length < n; i++) {
+      var w = L.library[i];
+      if (!w || w.origin === 'server' || w.serverProductId || w.status !== 'done' || w.uploadBlocked || (w.uploadTries || 0) >= UPLOAD_MAX_TRIES || !w.title) continue;
+      var fl = (w.file ? [w.file] : []).concat(w.files || []).filter(function (f) { return f && f.path && /^[a-f0-9]{64}$/.test(String(f.sha256 || '')) && f.size > 0; });
+      if (!fl.length || !/^[A-Za-z0-9_:.\-]{1,120}$/.test(w.id)) continue;
+      var prevW = w.prevVersionId ? byId(world, w.prevVersionId) : null;
+      out.push({ workId: w.id, agentId: w.agentId, title: w.title, description: w.description || '', summary: w.summary || '', version: w.version || 1, kind: w.kind || 'other', kindAr: w.kindAr || '', productState: w.productState || 'document',
+        sources: safeSources(w.sources), extendsId: prevW && prevW.serverProductId ? prevW.serverProductId : null,
+        files: fl.map(function (f) { return { path: f.path, ext: f.ext, role: f.role || 'main', pages: f.pages == null ? null : f.pages, sha256: f.sha256, size: f.size }; }) });
+    }
+    return out;
+  }
+  /** نتيجة رفع عمل محلي. نجاح/تكرار ⇒ ربط؛ رفض دائم ⇒ لا إعادة؛ فشل عابر ⇒ عدّاد محاولات. */
+  function applyUploadResult(world, r) {
+    if (!r || typeof r.workId !== 'string') return false; var w = byId(world, r.workId); if (!w || w.origin === 'server') return false;
+    if (r.ok === true && typeof r.productId === 'string') { w.serverProductId = str(r.productId, 160); w.serverSyncedAt = round(world.clock.minutes, 1); delete w.uploadError; delete w.uploadBlocked; }
+    else { var code = str(r.error && r.error.code, 40) || 'upload_failed'; w.uploadError = code; if (UPLOAD_PERMANENT[code]) w.uploadBlocked = code; else w.uploadTries = (w.uploadTries || 0) + 1; }
+    touch(world, w.agentId); world.societyDirty = true; return true;
+  }
+  /** نتيجة تنزيل ملف منتج خادمي: تُسجَّل نسخة محلية فقط بعد أن تحقق Flutter من SHA-256. */
+  function applyFileResult(world, r) {
+    if (!r || typeof r.productId !== 'string' || typeof r.name !== 'string') return { ok: false };
+    var w = null, L = ensureLab(world.society); for (var i = 0; i < L.library.length; i++) if (L.library[i].serverProductId === r.productId) { w = L.library[i]; break; } if (!w) return { ok: false };
+    if (r.ok !== true || typeof r.path !== 'string' || !/^world\/library\/[A-Za-z0-9_\-]{1,64}\/[A-Za-z0-9_\-]+\.[A-Za-z0-9]{1,5}$/.test(r.path)) return { ok: false, error: r.error || { code: 'download_failed' } };
+    var fl = (w.file ? [w.file] : []).concat(w.files || []), f = fl.filter(function (x) { return x.name === r.name; })[0];
+    if (!f || f.sha256 !== r.sha256) return { ok: false, error: { code: 'sha256_mismatch' } };
+    f.path = r.path; f.remote = false; touch(world, w.agentId); world.societyDirty = true; return { ok: true, path: r.path };
+  }
+  function serverView(world) {
+    var S = srvRec(world); return { mode: S.mode, ok: S.ok, at: S.at, worldMinutes: S.worldMinutes == null ? null : S.worldMinutes, nextPayday: S.nextPayday || null, tickAgeSeconds: S.tickAgeSeconds == null ? null : S.tickAgeSeconds, canGenerate: S.canGenerate == null ? null : S.canGenerate,
+      lastError: S.lastError || null, failedSyncs: S.failedSyncs || 0, jobs: S.jobs || [], wallets: S.wallets || {}, jobStateAr: JOB_STATE_AR };
+  }
+
   return { STAGES: STAGES, KINDS: KINDS, PAPER_FIELDS: PAPER_FIELDS, STATUS_AR: STATUS_AR, STATE_AR: STATE_AR, MIN_GAP: MIN_GAP, DAILY_CAP: DAILY_CAP, SIM_REJECT: SIM_REJECT,
-    similarity: similarity, ensureLab: ensureLab, agentState: agentState, startProject: startProject, onUniVisit: onUniVisit, applyResult: applyResult, fail: fail, stop: stop, resume: resume, view: view, filter: filter, versionsOf: versionsOf, byId: byId, buildRequest: buildRequest };
+    similarity: similarity, ensureLab: ensureLab, agentState: agentState, startProject: startProject, onUniVisit: onUniVisit, applyResult: applyResult, fail: fail, stop: stop, resume: resume, view: view, filter: filter, versionsOf: versionsOf, byId: byId, buildRequest: buildRequest,
+    serverMode: serverMode, serverBusy: serverBusy, applyServerSync: applyServerSync, mergeProducts: mergeProducts, uploadCandidates: uploadCandidates, applyUploadResult: applyUploadResult, applyFileResult: applyFileResult, serverView: serverView, SERVER_FRESH_S: SERVER_FRESH_S };
 });

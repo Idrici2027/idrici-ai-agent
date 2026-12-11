@@ -102,7 +102,14 @@
       follow: app.follow, overview: app.overview,
       universityNeeds: app.universityNeeds, notify: function (t) { if (ui) ui.notify(t); },
       setExpanded: app.setExpanded, openAgents: function () { if (ui) ui.open(); }, closeAgents: function () { if (ui) ui.close(); },
-      importLessons: function (j) { return app.importLessons(j); }, startMatch: app.startMatch, flushMind: app.flushMind
+      importLessons: function (j) { return app.importLessons(j); }, startMatch: app.startMatch, flushMind: app.flushMind,
+      serverSync: app.serverSync, serverUploadResult: app.serverUploadResult,
+      serverFileResult: function (j) {
+        var out = {}; try { out = JSON.parse(app.serverFileResult(j) || '{}'); } catch (e) {}
+        if (out.ok && out.path) post('libopen:' + out.path);
+        else if (ui) ui.notify('تعذّر تنزيل الملف من الخادم أو فشل التحقق من سلامته' + (out.error && out.error.code ? ' (' + out.error.code + ')' : '') + '. لم يُسجَّل شيء.');
+      },
+      serverNote: function (t) { if (ui) ui.notify(t); }
     };
     window.__want = true;
     document.addEventListener('visibilitychange', function () { if (document.hidden) app.setActive(false); else if (window.__want) app.setActive(true); });

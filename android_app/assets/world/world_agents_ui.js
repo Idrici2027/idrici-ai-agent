@@ -378,6 +378,12 @@
       screen('🔬 مخبر الأبحاث', showList, function (bd) {
         var w = W(), v = Lab.view(w);
         bd.appendChild(h('div', { class: 'card' }, [h('b', { text: 'كيف يعمل؟' }), h('small', { style: 'display:block;opacity:.8;line-height:1.6;margin-top:3px', text: 'يعمل الوكيل على مشروعه خطوة واحدة في كل زيارة للجامعة (رصد ← اقتراح ← بحث ← خطة ← تطوير ← مراجعة ← ملف ← دروس) بينما العالم مفتوح. كتابة المحتوى وتوليد الملفات يتمّان في خادم Idrici؛ بدون اتصال تبقى المرحلة «بانتظار الخادم» ولا يُختلق شيء.' }), kv('الخادم', v.hostAvailable ? 'مُهيّأ (النجاح الفعلي يظهر في سجل كل مشروع)' : 'غير مُهيّأ')]));
+        var sv = Lab.serverView(w); bridge('srv:sync');
+        var modeAr = { server: 'نشط: الساعة الخادمية تتقدم فعلاً، فالمشاريع الجديدة تعمل على الخادم حتى والتطبيق مغلق.', idle_server: 'متصل، لكن لا عامل ولا cron يحرّك الساعة الخادمية (تحتاج إعداد الاستضافة). يستمر المخبر المحلي القديم كما كان.', offline: 'تعذّر الاتصال بالخادم الدائم' + (sv.lastError ? ' (' + sv.lastError.code + ')' : '') + '. تبقى بياناتك المحلية كما هي.', unknown: 'لم تتم مزامنة بعد.' };
+        var sc = h('div', { class: 'card' }, [h('b', { text: '🖥️ الخادم الدائم' }), kv('الحالة', modeAr[sv.mode] || sv.mode)]);
+        if (sv.ok) { sc.appendChild(kv('ساعة الخادم', 'يوم ' + Math.floor((sv.worldMinutes || 0) / 1440) + (sv.tickAgeSeconds != null ? ' · آخر نبضة قبل ' + Math.round(sv.tickAgeSeconds) + ' ث' : ''))); if (sv.nextPayday) sc.appendChild(kv('الراتب القادم (ساعة الخادم)', sv.nextPayday.period + (sv.nextPayday.approxRealHours != null ? ' · بعد ≈ ' + sv.nextPayday.approxRealHours + ' ساعة حقيقية' : ''))); }
+        sc.appendChild(h('div', { class: 'row', style: 'margin-top:6px' }, [h('button', { class: 'b', text: '🔄 مزامنة الآن', on: { click: function () { bridge('srv:sync:force'); notify('طُلبت المزامنة مع الخادم…'); } } })]));
+        bd.appendChild(sc);
         bd.appendChild(h('div', { class: 'row' }, [h('button', { class: 'b on', text: '📚 مكتبة الأعمال (' + v.library.length + ')', on: { click: function () { showLibrary(); } } })]));
         v.agents.forEach(function (a) {
           var card = h('div', { class: 'card' }, [h('b', { text: a.name + ' — ' + a.specialty })]);
@@ -388,6 +394,18 @@
             card.appendChild(kv('آخر تنفيذ', x.lastRun != null ? dayTime(x.lastRun) : 'لم يبدأ بعد')); card.appendChild(kv('التالي', x.nextInMin > 0 ? 'بعد ≈ ' + x.nextInMin + ' دقيقة عالم (عند زيارة الجامعة)' : 'عند زيارته الجامعة'));
             if (x.blocked) card.appendChild(h('small', { style: 'color:#ffcf7a;display:block', text: { waiting_server: 'بانتظار الخادم/الاتصال', budget: 'ميزانية البحث/العمل لا تكفي الآن', daily_cap: 'بلغ حد الطلبات اليومي', global_cap: 'بانتظار دور في الطابور' }[x.blocked] || x.blocked }));
             if (x.error) card.appendChild(h('small', { style: 'color:#ff9a9a;display:block', text: 'آخر خطأ: ' + x.error.reason + (x.error.detail ? ' — ' + x.error.detail : '') })); }
+          var mine = sv.jobs.filter(function (j) { return j.agentId === a.id; }), live = mine.filter(function (j) { return j.state === 'running' || j.state === 'paused'; })[0] || mine.filter(function (j) { return j.state === 'failed'; }).slice(-1)[0] || null;
+          if (live) {
+            card.appendChild(h('div', { style: 'margin-top:6px;border-top:1px solid #ffffff22;padding-top:4px' }, [h('b', { text: 'مشروع على الخادم' }), kv('العنوان', live.title || '(قيد الاقتراح)'), kv('الحالة', (sv.jobStateAr[live.state] || live.state) + ' · المرحلة: ' + live.stage + ' · محاولات: ' + live.retries)]));
+            if (live.lastError) card.appendChild(h('small', { style: 'color:#ff9a9a;display:block', text: 'آخر خطأ: ' + live.lastError }));
+            var jr = h('div', { class: 'row' });
+            [['running', 'pause', 'إيقاف مؤقت'], ['paused', 'resume', 'استئناف'], ['failed', 'resume', 'إعادة المحاولة'], ['running', 'stop', 'إيقاف نهائي'], ['paused', 'stop', 'إيقاف نهائي'], ['failed', 'stop', 'إيقاف نهائي']].forEach(function (c) {
+              if (live.state === c[0]) jr.appendChild(h('button', { class: 'b' + (c[1] === 'stop' ? ' red' : ''), text: c[2], on: { click: function () { bridge('srvctl:' + JSON.stringify({ jobId: live.id, action: c[1] })); notify('أُرسل الأمر إلى الخادم…'); } } }));
+            });
+            card.appendChild(jr);
+          } else if (sv.mode === 'server' && sv.canGenerate !== false) {
+            card.appendChild(h('div', { class: 'row', style: 'margin-top:6px' }, [h('button', { class: 'b', text: 'ابدأ مشروعاً على الخادم', on: { click: function () { bridge('srvstart:' + JSON.stringify({ agentId: a.id, key: 'ph-' + a.id + '-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36) })); notify('أُرسل طلب بدء المشروع إلى الخادم…'); } } })]));
+          }
           bd.appendChild(card);
         });
         bd.appendChild(h('div', { style: 'margin:8px 0 4px' }, [h('b', { text: 'سجل المخبر' })]));
@@ -420,7 +438,7 @@
         ['حالة المنتج', Lab.STATE_AR[x.productState] || x.productState], ['بدأ', dayTime(x.startedAt)], ['انتهى', x.finishedAt != null ? dayTime(x.finishedAt) : '—'],
         ['التشابه مع أعماله', x.similarity ? x.similarity.decision + ' (' + x.similarity.score + ')' + (x.similarity.differsFrom ? ' — ' + x.similarity.differsFrom : '') : '—'],
         ['المراجعة', x.review ? 'درجة ' + Math.round(x.review.score * 100) + '٪' + (x.review.notes.length ? ' — ' + x.review.notes.join('، ') : '') : '—'],
-        ['مصدر المحتوى', x.origin || '—']].forEach(function (p) { kids.push(kv(p[0], p[1])); });
+        ['مصدر المحتوى', x.origin || '—']].concat(x.serverProductId ? [['الخادم الدائم', (x.origin === 'server' ? 'أُنتج على الخادم' : 'مزامَن مع الخادم') + (x.evidenceLevel ? ' · مستوى الدليل: ' + ({ literature_review: 'مراجعة أدبية', draft: 'مسودة' }[x.evidenceLevel] || x.evidenceLevel) : '')]] : (x.uploadError ? [['الخادم الدائم', 'لم يُرسل بعد: ' + x.uploadError]] : [])).forEach(function (p) { kids.push(kv(p[0], p[1])); });
       if (x.apk) kids.push(kv('APK', x.apk.built ? 'مبني' : 'غير مبني — ' + x.apk.reason));
       if (x.notes) kids.push(h('small', { style: 'display:block;opacity:.75;margin:4px 0', text: x.notes }));
       var sg = h('div', { style: 'margin-top:6px' }, [h('b', { text: 'المصادر (' + ({ none: 'لم تُجمع', unverified: 'غير متحقق منها', partly_verified: 'بعضها متحقق', verified: 'متحقق من وجودها' }[x.sourcesStatus] || x.sourcesStatus) + ')' })]);
@@ -430,7 +448,7 @@
       var vs = Lab.versionsOf(w, x.id); if (vs.length > 1) kids.push(h('div', { style: 'margin-top:6px' }, [h('b', { text: 'الإصدارات (كلها محفوظة)' })].concat(vs.map(function (o) { return h('button', { class: 'chip', text: 'v' + o.version + (o.id === x.id ? ' ◀' : ''), on: { click: function () { workDetail(o.id); } } }); }))));
       var files = x.files && x.files.length ? x.files : (x.file ? [x.file] : []);
       var fr = h('div', { class: 'row', style: 'margin-top:8px' });
-      files.forEach(function (f) { fr.appendChild(h('button', { class: 'b on', text: '📄 فتح ' + f.ext.toUpperCase() + (f.role && f.role !== 'main' ? ' (' + f.role + ')' : '') + ' · ' + sizeAr(f.size), on: { click: function () { bridge('libopen:' + f.path); } } })); });
+      files.forEach(function (f) { fr.appendChild(h('button', { class: 'b on', text: '📄 فتح ' + f.ext.toUpperCase() + (f.role && f.role !== 'main' ? ' (' + f.role + ')' : '') + ' · ' + sizeAr(f.size), on: { click: function () { if (f.path) bridge('libopen:' + f.path); else if (x.serverProductId) { bridge('srvfile:' + JSON.stringify({ productId: x.serverProductId, name: f.name, sha256: f.sha256, ext: f.ext, size: f.size })); notify('جارٍ تنزيل الملف من الخادم والتحقق من سلامته (SHA-256)…'); } } } })); });
       if (!files.length) fr.appendChild(h('small', { style: 'opacity:.7', text: 'لا ملف بعد — يظهر زر الفتح فقط بعد إنشاء ملف صالح والتحقق منه.' }));
       kids.push(fr);
       var ctl = h('div', { class: 'row' });
