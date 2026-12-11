@@ -237,6 +237,13 @@
     function load(payload) {
       var recs = payload.records || [];
       world = new E.World(recs, { minutesPerSecond: payload.minutesPerSecond || 1.2, startMinutes: payload.clockMinutes, society: payload.society || null, seeds: payload.seeds || null });
+      // استدراك محدود للوقت الذي كان التطبيق فيه مغلقاً: لا ندّعي محاكاة خادمية كاملة،
+      // لكن لا يعود العالم متجمداً تماماً عند الرجوع. 15 دقيقة حقيقية كحد أقصى لكل تحميل.
+      var offline = Number(payload.offlineSeconds || 0);
+      if (isFinite(offline) && offline > 0) {
+        var steps = Math.min(3600, Math.ceil(Math.min(900, offline) / 0.25));
+        for (var oi = 0; oi < steps; oi++) world.update(0.25);
+      }
       mindQ = [];
       // مخبر الأبحاث والحوار: الخادم يكتب المحتوى؛ Flutter يتصل به ويحفظ الملفات ويرجع النتيجة (labResult/dialogueResult).
       world.labHost = true; world.dialogueHost = true;

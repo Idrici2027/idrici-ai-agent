@@ -33,7 +33,7 @@
   var MIN_GAP = 120;            // أدنى فاصل بين خطوتين لنفس الوكيل (دقائق العالم)
   var DAILY_CAP = 6;            // أقصى طلبات خادم يومياً لكل وكيل (حد تكلفة)
   var GLOBAL_PENDING_CAP = 3;   // أقصى طلبات معلقة معاً في العالم
-  var PENDING_TIMEOUT = 360;    // دقائق عالم قبل اعتبار الطلب فاشلاً
+  var PENDING_TIMEOUT = 1800;   // لا نحكم على طلب مخبر بطيء بالفشل بعد دقائق قليلة؛ 30 دقيقة عالم حقيقية
   var MAX_RETRIES = 4;
   var BACKOFF = [60, 120, 240, 480];
   var SIM_REJECT = 0.55, SIM_EXTEND = 0.3;
@@ -356,16 +356,25 @@
     if (info && fin(info.tickAgeSeconds)) alive = info.tickAgeSeconds <= SERVER_FRESH_S;
     else alive = fin(S.prevMinutes) && st.worldMinutes > S.prevMinutes; // خادم أقدم بلا حقل العمر: نقارن تقدّم الساعة بين مزامنتين
     S.prevMinutes = st.worldMinutes;
-    S.ok = true; S.lastError = null; S.at = fin(p.at) ? p.at : null; S.mode = alive ? 'server' : 'idle_server';
+    S.ok = true;
+    S.lastError = p.partialErrors && typeof p.partialErrors === 'object'
+      ? { code: 'partial_sync', message: Object.keys(p.partialErrors).map(function (k) { return k + ': ' + str(p.partialErrors[k], 100); }).join(' · '), at: round(world.clock.minutes, 1) }
+      : null;
+    S.at = fin(p.at) ? p.at : null; S.mode = alive ? 'server' : 'idle_server';
     S.worldMinutes = st.worldMinutes; S.nextPayday = st.nextPayday && typeof st.nextPayday === 'object' ? { period: str(st.nextPayday.period, 10), inWorldDays: fin(st.nextPayday.inWorldDays) ? st.nextPayday.inWorldDays : null, approxRealHours: fin(st.nextPayday.approxRealHours) ? st.nextPayday.approxRealHours : null } : null;
     S.tickAgeSeconds = info && fin(info.tickAgeSeconds) ? info.tickAgeSeconds : null; S.canGenerate = info ? info.canGenerate === true : null;
-    S.jobs = (Array.isArray(p.jobs) ? p.jobs : []).map(safeJob).filter(Boolean).slice(-200);
+    if (p.jobsOk === true || Array.isArray(p.jobs)) {
+      S.jobs = (Array.isArray(p.jobs) ? p.jobs : []).map(safeJob).filter(Boolean).slice(-200);
+    }
     var wl = {}; if (st.wallets && typeof st.wallets === 'object') Object.keys(st.wallets).forEach(function (k) { var x = st.wallets[k]; if (world.byId[k] && x && fin(x.balance) && fin(x.work) && fin(x.research) && fin(x.savings)) wl[k] = { balance: x.balance, work: x.work, research: x.research, savings: x.savings }; });
     S.wallets = wl;
     var sum = { ok: true, mode: S.mode, salaries: 0, mirrored: 0 };
     world.robots.forEach(function (r) {
       var rec = r.rec; Econ.ensure(world, rec);
-      var ap = Econ.applyServerSalaries(world, rec, Array.isArray(p.salaries) ? p.salaries : []); if (ap.applied.length) { sum.salaries += ap.applied.length; touch(world, r.id); }
+      var ap = (p.salariesOk === true || Array.isArray(p.salaries))
+        ? Econ.applyServerSalaries(world, rec, Array.isArray(p.salaries) ? p.salaries : [])
+        : { applied: [] };
+      if (ap.applied.length) { sum.salaries += ap.applied.length; touch(world, r.id); }
       var w = wl[r.id], a = agentState(world, r.id);
       // ميزانيتا العمل/البحث تُصرفان من محفظة الخادم للمشاريع الخادمية: تُعكس محلياً فقط حين لا مشروع محلي جارٍ (حتى لا تُمحى مصروفات محلية)
       if (S.mode === 'server' && w && !a.active) {
@@ -373,8 +382,9 @@
         if (Math.abs(e.budgets.work - w.work) > 0.05 || Math.abs(e.budgets.research - w.research) > 0.05) { e.budgets.work = round(w.work, 1); e.budgets.research = round(w.research, 1); sum.mirrored++; touch(world, r.id); }
       }
     });
-    sum.products = mergeProducts(world, p.products);
-    sum.uploads = S.mode === 'server' || S.mode === 'idle_server' ? uploadCandidates(world, 2) : [];
+    sum.products = (p.libraryOk === true || Array.isArray(p.products))
+      ? mergeProducts(world, p.products) : { added: 0, updated: 0, linked: 0, skipped: 0 };
+    sum.uploads = (S.mode === 'server' || S.mode === 'idle_server') && p.libraryOk !== false ? uploadCandidates(world, 2) : [];
     logEv(world, 'مزامنة الخادم: ' + (S.mode === 'server' ? 'نشط' : 'متصل لكن بلا عامل') + ' · رواتب ' + sum.salaries + ' · منتجات جديدة ' + sum.products.added + ' · مرتبطة ' + sum.products.linked);
     world.societyDirty = true; return sum;
   }
