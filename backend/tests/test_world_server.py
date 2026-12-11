@@ -335,5 +335,30 @@ class RouterTests(unittest.TestCase):
                 self.assertEqual(client.post("/world/server/tick", headers={**headers, "X-World-Worker-Key": "test-worker-key"}).status_code, 200)
 
 
+class TickInfoTests(unittest.TestCase):
+    """state().server يخبر الهاتف إن كانت الساعة الخادمية تتقدم فعلاً (عامل/cron) بحسب ساعة الخادم لا الهاتف."""
+
+    def test_tick_age_reflects_last_tick_not_phone_clock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            srv, clock = mk(tmp)
+            info = srv.state()["server"]
+            self.assertIsNone(info["tickAgeSeconds"])      # لا نبضة بعد
+            self.assertFalse(info["canGenerate"])           # بلا مزوّد نموذج
+            asyncio.run(srv.tick()); clock.t += 42.0
+            info = srv.state()["server"]
+            self.assertAlmostEqual(info["tickAgeSeconds"], 42.0, places=1)
+            self.assertEqual(info["now"], round(clock.t, 1))
+            asyncio.run(srv.tick())
+            self.assertAlmostEqual(srv.state()["server"]["tickAgeSeconds"], 0.0, places=1)
+
+    def test_state_keeps_existing_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            srv, _ = mk(tmp)
+            st = srv.state()
+            for k in ("worldMinutes", "worldDay", "period", "nextPayday", "wallets", "salaries", "jobs", "clock", "currency", "server"):
+                self.assertIn(k, st)
+            self.assertTrue(st["currency"]["virtual"])
+
+
 if __name__ == "__main__":
     unittest.main()
