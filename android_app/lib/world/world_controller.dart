@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'world_server_link.dart';
 import 'world_store.dart';
 
 typedef WorldMindSink = Future<void> Function(String json);
@@ -30,6 +32,7 @@ class WorldController {
     this.labCall,
     this.dialogueCall,
     this.fileOpener,
+    this.serverLink,
   }) : _store = store ?? WorldStore();
 
   final WorldStore _store;
@@ -49,6 +52,9 @@ class WorldController {
   final WorldServerCall? dialogueCall;
   final WorldFileOpener? fileOpener;
 
+  /// الخادم الدائم (ساعة/رواتب/مهام/مكتبة). غيابه = لا مزامنة، والعالم يعمل محلياً كما كان.
+  final WorldServerLink? serverLink;
+
   bool expanded = false;
   bool _agentsOpen = false;
   bool _expandedBeforeAgents = false;
@@ -57,6 +63,11 @@ class WorldController {
   Timer? _loadTimeout;
   bool _disposed = false;
   bool _pageLoaded = false;
+  Timer? _syncTimer;
+  bool _syncing = false;
+  DateTime? _lastSync;
+  double _libSince = 0; // أحدث created_at حقيقي رأيناه من المكتبة الخادمية (يُعاد ضبطه كل جلسة: جلب كامل مرة واحدة)
+  static const Duration _syncEvery = Duration(seconds: 45);
 
   final ValueNotifier<WorldStatus> status =
       ValueNotifier<WorldStatus>(WorldStatus.idle);
@@ -72,12 +83,14 @@ class WorldController {
       _start();
     } else {
       _run('window.world && window.world.setActive && window.world.setActive(true)');
+      _startServerSync();
     }
   }
 
   /// عند الخروج من العالم أو إيقاف التطبيق: يحفظ ويوقف حلقة الرسم.
   void deactivate() {
     if (_disposed || _web == null) return;
+    _stopServerSync(); // لا مؤقت شبكة والعالم مغلق (بطارية/بيانات)
     _run('window.world && window.world.setActive && window.world.setActive(false)');
   }
 
@@ -117,6 +130,7 @@ class WorldController {
     if (msg == 'ready') {
       _loadTimeout?.cancel();
       status.value = WorldStatus.ready;
+      _startServerSync();
       if (_pendingOpenAgents) {
         _pendingOpenAgents = false;
         _run('window.world && window.world.openAgents && window.world.openAgents()');
@@ -150,6 +164,14 @@ class WorldController {
       unawaited(_handleLab(msg.substring(4)));
     } else if (msg.startsWith('dlg:')) {
       unawaited(_handleDialogue(msg.substring(4)));
+    } else if (msg == 'srv:sync' || msg == 'srv:sync:force') {
+      unawaited(_syncServer(force: msg.endsWith(':force')));
+    } else if (msg.startsWith('srvctl:')) {
+      unawaited(_serverControl(msg.substring(7)));
+    } else if (msg.startsWith('srvstart:')) {
+      unawaited(_serverStart(msg.substring(9)));
+    } else if (msg.startsWith('srvfile:')) {
+      unawaited(_serverDownload(msg.substring(8)));
     } else if (msg.startsWith('libopen:')) {
       unawaited(_openLibraryFile(msg.substring(8)));
     } else if (msg.startsWith('error:')) {
@@ -239,6 +261,241 @@ class WorldController {
       }
     }
     _run('window.world && window.world.dialogueResult && window.world.dialogueResult(${jsonEncode(jsonEncode(out))})');
+  }
+
+  // ---------------------------------------------------------------- الخادم الدائم
+
+  void _startServerSync() {
+    if (serverLink == null || _disposed || _syncTimer != null) return;
+    if (status.value != WorldStatus.ready) return;
+    unawaited(_syncServer());
+    _syncTimer = Timer.periodic(_syncEvery, (_) => unawaited(_syncServer()));
+  }
+
+  void _stopServerSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+  }
+
+  void _serverNote(String text) =>
+      _run('window.world && window.world.serverNote && window.world.serverNote(${jsonEncode(text)})');
+
+  /// ينفّذ سطر JS يعيد JSON نصاً (يعالج التغليف بعلامات اقتباس في Android) ويرجع Map أو null.
+  Future<Map<String, dynamic>?> _jsJson(String js) async {
+    final w = _web;
+    if (w == null || _disposed) return null;
+    try {
+      final raw = await w.runJavaScriptReturningResult(js);
+      var s = raw.toString();
+      if (s.startsWith('"')) s = jsonDecode(s) as String;
+      final d = jsonDecode(s);
+      return d is Map ? d.cast<String, dynamic>() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// جلب حالة الخادم الدائم وتمريرها كما هي إلى الصفحة (الدمج والتحقق في world_lab.js). فشل الشبكة يُبلَّغ بصدق
+  /// (ok:false + رمز) فلا يُدّعى أن شيئاً تزامن. بعد الدمج: يُرفع إلى الخادم ما أنجزه الهاتف محلياً ولم يصل (عملان كحد أقصى لكل دورة).
+  Future<void> _syncServer({bool force = false}) async {
+    final link = serverLink;
+    if (link == null || _web == null || _disposed || _syncing) return;
+    if (status.value != WorldStatus.ready) return;
+    final now = DateTime.now();
+    if (!force && _lastSync != null && now.difference(_lastSync!) < const Duration(seconds: 15)) return;
+    _syncing = true;
+    _lastSync = now;
+    try {
+      Map<String, dynamic> payload;
+      double maxCreated = _libSince;
+      try {
+        final st = await link.state();
+        if (st['ok'] != true) throw StateError('state_not_ok');
+        final sal = await link.salaries();
+        final jobs = await link.jobs();
+        final lib = await link.library(_libSince);
+        final products = (lib['products'] as List?) ?? const [];
+        for (final p in products) {
+          if (p is Map && p['createdAt'] is num) {
+            final c = (p['createdAt'] as num).toDouble();
+            if (c > maxCreated) maxCreated = c;
+          }
+        }
+        payload = {
+          'ok': true,
+          'at': now.millisecondsSinceEpoch,
+          'state': st,
+          'salaries': (sal['salaries'] as List?) ?? const [],
+          'jobs': (jobs['jobs'] as List?) ?? const [],
+          'products': products,
+        };
+      } catch (e) {
+        final msg = '$e';
+        payload = {
+          'ok': false,
+          'error': {'code': 'no_connection', 'message': msg.length > 140 ? msg.substring(0, 140) : msg},
+        };
+      }
+      if (_disposed) return;
+      final res = await _jsJson(
+          'window.world && window.world.serverSync ? window.world.serverSync(${jsonEncode(jsonEncode(payload))}) : "{}"');
+      if (res == null || res['ok'] != true) return;
+      // تقدّم مؤشر المكتبة فقط بعد أن دمجتها الصفحة فعلاً (هامش ثانية: الدمج مكرِّر الأمان).
+      if (maxCreated > _libSince) _libSince = maxCreated > 1 ? maxCreated - 1 : 0;
+      final ups = (res['uploads'] as List?)?.whereType<Map>().toList() ?? const [];
+      for (final u in ups) {
+        if (_disposed) return;
+        await _uploadWork(link, u.cast<String, dynamic>());
+      }
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  /// يرفع عملاً محلياً منجزاً إلى المكتبة الدائمة بعد إعادة فحص بصمة كل ملف على القرص.
+  /// الخادم يعيد الفحص ويمنع التكرار (workId+version)؛ ما يُرفض نهائياً لا يُعاد إرساله.
+  Future<void> _uploadWork(WorldServerLink link, Map<String, dynamic> d) async {
+    final workId = '${d['workId']}';
+    Map<String, dynamic> out;
+    try {
+      final files = <Map<String, dynamic>>[];
+      String? bad;
+      for (final f in (d['files'] as List? ?? const []).whereType<Map>()) {
+        final path = '${f['path']}';
+        final bytes = await _store.readLibraryBytes(path);
+        if (bytes == null) {
+          bad = 'local_missing';
+          break;
+        }
+        final sum = sha256.convert(bytes).toString();
+        if (sum != '${f['sha256']}') {
+          bad = 'local_mismatch';
+          break;
+        }
+        files.add({
+          'name': path.substring(path.lastIndexOf('/') + 1),
+          'ext': '${f['ext']}'.toLowerCase(),
+          'role': f['role'],
+          'pages': f['pages'],
+          'sha256': sum,
+          'b64': base64Encode(bytes),
+        });
+      }
+      if (bad != null || files.isEmpty) {
+        out = {'workId': workId, 'ok': false, 'error': {'code': bad ?? 'local_missing'}};
+      } else {
+        final res = await link.upload({
+          'agentId': d['agentId'],
+          'workId': workId,
+          'title': d['title'],
+          'description': d['description'],
+          'summary': d['summary'],
+          'version': d['version'],
+          'kind': d['kind'],
+          'kindAr': d['kindAr'],
+          'productState': d['productState'],
+          'sources': d['sources'] ?? const [],
+          'extendsId': d['extendsId'],
+          'files': files,
+        });
+        out = res['ok'] == true
+            ? {'workId': workId, 'ok': true, 'productId': res['id'], 'duplicate': res['duplicate'] == true}
+            : {'workId': workId, 'ok': false, 'error': res['error'] ?? {'code': 'upload_failed'}};
+      }
+    } catch (e) {
+      out = {'workId': workId, 'ok': false, 'error': {'code': 'no_connection'}};
+    }
+    if (_disposed) return;
+    _run('window.world && window.world.serverUploadResult && window.world.serverUploadResult(${jsonEncode(jsonEncode(out))})');
+  }
+
+  String _serverErrorAr(Object? error) {
+    final code = error is Map ? '${error['code']}' : '$error';
+    switch (code) {
+      case 'job_conflict':
+        return 'للوكيل مشروع نشط على الخادم أو أن المفتاح استُخدم لطلب مختلف.';
+      case 'bad_action':
+        return 'هذا الإجراء غير ممكن لحالة المهمة الحالية.';
+      case 'job_not_found':
+        return 'المهمة غير موجودة على الخادم.';
+      case 'no_connection':
+        return 'تعذّر الاتصال بالخادم.';
+      default:
+        return 'رفض الخادم الطلب ($code).';
+    }
+  }
+
+  Future<void> _serverControl(String raw) async {
+    final link = serverLink;
+    if (link == null) {
+      _serverNote('لا اتصال بالخادم الدائم.');
+      return;
+    }
+    try {
+      final r = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final res = await link.jobAction('${r['jobId']}', '${r['action']}');
+      _serverNote(res['ok'] == true ? 'نُفّذ الأمر على الخادم.' : _serverErrorAr(res['error']));
+    } catch (e) {
+      _serverNote('تعذّر تنفيذ الأمر على الخادم.');
+    }
+    unawaited(_syncServer(force: true));
+  }
+
+  Future<void> _serverStart(String raw) async {
+    final link = serverLink;
+    if (link == null) {
+      _serverNote('لا اتصال بالخادم الدائم.');
+      return;
+    }
+    try {
+      final r = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final res = await link.startJob('${r['agentId']}', '${r['key']}');
+      if (res['ok'] == true) {
+        _serverNote(res['duplicate'] == true
+            ? 'المشروع موجود على الخادم من قبل (لم يُنشأ مشروع ثانٍ).'
+            : 'بدأ المشروع على الخادم، وسيتقدّم بتحريك العامل/cron حتى والتطبيق مغلق.');
+      } else {
+        _serverNote(_serverErrorAr(res['error']));
+      }
+    } catch (e) {
+      _serverNote('تعذّر بدء المشروع على الخادم.');
+    }
+    unawaited(_syncServer(force: true));
+  }
+
+  /// ينزّل ملف منتج خادمي، يتحقق من بصمته (المتوقعة من البيانات الوصفية + ما أعلنه الخادم) ومن ترويسته،
+  /// ثم يحفظه محلياً. لا يُسجَّل في الصفحة ولا يُفتح شيء إلا بعد نجاح كل الفحوص.
+  Future<void> _serverDownload(String raw) async {
+    final link = serverLink;
+    Map<String, dynamic> out;
+    String productId = '', name = '';
+    try {
+      final r = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      productId = '${r['productId']}';
+      name = '${r['name']}';
+      final expected = '${r['sha256']}'.toLowerCase();
+      final ext = '${r['ext']}';
+      if (link == null) {
+        out = {'ok': false, 'productId': productId, 'name': name, 'error': {'code': 'no_server'}};
+      } else if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(expected)) {
+        out = {'ok': false, 'productId': productId, 'name': name, 'error': {'code': 'bad_request'}};
+      } else {
+        final dl = await link.download(productId, name);
+        final announced = dl.serverSha256?.toLowerCase();
+        if (announced != null && announced != expected) {
+          out = {'ok': false, 'productId': productId, 'name': name, 'error': {'code': 'sha256_mismatch'}};
+        } else {
+          final saved = await _store.saveServerProductFile(productId, name, ext, dl.bytes, expected);
+          out = saved['valid'] == true
+              ? {'ok': true, 'productId': productId, 'name': name, 'path': saved['path'], 'sha256': saved['sha256']}
+              : {'ok': false, 'productId': productId, 'name': name, 'error': {'code': saved['error'] ?? 'invalid_file'}};
+        }
+      }
+    } catch (e) {
+      out = {'ok': false, 'productId': productId, 'name': name, 'error': {'code': 'no_connection'}};
+    }
+    if (_disposed) return;
+    _run('window.world && window.world.serverFileResult && window.world.serverFileResult(${jsonEncode(jsonEncode(out))})');
   }
 
   Future<void> _openLibraryFile(String relative) async {
@@ -342,6 +599,7 @@ class WorldController {
     if (_disposed) return;
     _run('window.world && window.world.flush && window.world.flush()');
     _disposed = true;
+    _stopServerSync();
     _loadTimeout?.cancel();
     status.dispose();
   }

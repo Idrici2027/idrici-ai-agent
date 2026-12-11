@@ -243,6 +243,47 @@ class WorldStore {
     }
   }
 
+  static const Set<String> _serverExts = {'pdf', 'png', 'jpg', 'zip', 'md'};
+
+  /// مجلد محلي آمن لمنتج خادمي (معرّفه مثل `p:job:zayd:1:ab12:v1` لا يطابق _safeId).
+  static String serverProductDir(String productId) =>
+      'srv_${sha256.convert(utf8.encode(productId)).toString().substring(0, 40)}';
+
+  /// اسم محلي آمن لملف خادمي (يُبقي الاسم إن كان آمناً، وإلا ينظّفه). null إن كان النوع غير مدعوم.
+  static String? safeServerFileName(String name, String ext) {
+    final e = ext.toLowerCase();
+    if (!_serverExts.contains(e)) return null;
+    if (_safeName.hasMatch(name) && name.toLowerCase().endsWith('.$e')) return name;
+    var stem = name.contains('.') ? name.substring(0, name.lastIndexOf('.')) : name;
+    stem = stem.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
+    if (stem.isEmpty) stem = 'file';
+    if (stem.length > 60) stem = stem.substring(0, 60);
+    return '$stem.$e';
+  }
+
+  /// يحفظ ملف منتج نزّله الهاتف من الخادم، بعد التحقق من أن بصمته هي المتوقعة، في مجلد المنتج المحلي.
+  /// نفس فحوص saveLibraryFile (كتابة ذرّية + إعادة قراءة + ترويسة). يعيد {path,size,sha256,ext,valid}.
+  Future<Map<String, dynamic>> saveServerProductFile(String productId,
+      String name, String ext, List<int> bytes, String expectedSha256) async {
+    final local = safeServerFileName(name, ext);
+    if (local == null) return {'valid': false, 'error': 'bad_ext'};
+    if (sha256.convert(bytes).toString() != expectedSha256.toLowerCase()) {
+      return {'valid': false, 'error': 'sha256_mismatch'};
+    }
+    return saveLibraryFile(serverProductDir(productId), local, bytes);
+  }
+
+  /// يقرأ ملف مكتبة محلياً (للرفع إلى الخادم) من مساره النسبي المسجَّل فقط؛ null إن لم يوجد أو كان المسار غير آمن.
+  Future<List<int>?> readLibraryBytes(String relative) async {
+    final abs = await libraryAbsolutePath(relative);
+    if (abs == null) return null;
+    try {
+      return await File(abs).readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// المسار المطلق لملف مكتبة (للفتح) إن كان موجوداً وداخل دليل المكتبة فقط.
   Future<String?> libraryAbsolutePath(String relative) async {
     if (!RegExp(r'^world/library/[A-Za-z0-9_\-]{1,64}/[A-Za-z0-9_\-]+\.[A-Za-z0-9]{1,5}$')
