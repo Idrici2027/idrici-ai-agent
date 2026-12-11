@@ -546,12 +546,22 @@ class WorldServer:
         ran = [x if isinstance(x, dict) else {"ok": False, "reason": type(x).__name__} for x in results]
         return {"worldMinutes": round(minutes, 1), "paid": paid, "started": started, "ran": ran, "nextPayday": self.next_payday(minutes)}
 
+    def _tick_info(self) -> dict[str, Any]:
+        """يخبر العميل إن كانت الساعة تتقدم فعلاً (عامل/cron نشط) بحسب ساعة الخادم نفسها لا ساعة الهاتف."""
+        with self._lock:
+            last = self._meta("last_real"); now = self.now_fn()
+            try: last_f = float(last) if last is not None else None
+            except (TypeError, ValueError): last_f = None
+            age = None if last_f is None else max(0.0, round(now - last_f, 1))
+            return {"now": round(now, 1), "lastTickAt": last_f, "tickAgeSeconds": age, "canGenerate": self.gen is not None}
+
     def state(self) -> dict[str, Any]:
         m = self.clock_minutes()
         with self._lock:
             return {"worldMinutes": round(m, 1), "worldDay": int(m // 1440), "period": period_of_day(int(m // 1440))["id"], "nextPayday": self.next_payday(m), "wallets": self.wallets(),
                     "salaries": self.salaries(), "jobs": self.jobs(), "clock": {"mps": MPS, "maxGapSeconds": MAX_GAP_S, "clampedEvents": int(self._meta("clock_clamped_events", "0") or 0), "backwardEvents": int(self._meta("clock_backward_events", "0") or 0)},
-                    "currency": {"id": "wu", "nameAr": "وحدة العالم", "virtual": True}}
+                    "currency": {"id": "wu", "nameAr": "وحدة العالم", "virtual": True},
+                    "server": self._tick_info()}
 
     async def run_forever(self, interval: float = 30.0) -> None:
         while True:
