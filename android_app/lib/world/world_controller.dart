@@ -306,36 +306,56 @@ class WorldController {
     _syncing = true;
     _lastSync = now;
     try {
-      Map<String, dynamic> payload;
-      double maxCreated = _libSince;
-      try {
-        final st = await link.state();
-        if (st['ok'] != true) throw StateError('state_not_ok');
-        final sal = await link.salaries();
-        final jobs = await link.jobs();
-        final lib = await link.library(_libSince);
-        final products = (lib['products'] as List?) ?? const [];
-        for (final p in products) {
-          if (p is Map && p['createdAt'] is num) {
-            final c = (p['createdAt'] as num).toDouble();
-            if (c > maxCreated) maxCreated = c;
+      // كل خدمة مستقلة: فشل المكتبة لا يمحو تحديث الرواتب أو المهام، والعكس.
+      // حالة الساعة وحدها تحدد اتصال الخادم؛ أما نتائج الخدمات الأخرى فتُدمج فقط عند نجاحها.
+      Map<String, dynamic>? st, sal, jobs, lib;
+      final errors = <String, String>{};
+      Future<Map<String, dynamic>?> attempt(
+          String name, Future<Map<String, dynamic>> Function() call) async {
+        try {
+          final value = await call().timeout(const Duration(seconds: 25));
+          if (value['ok'] == false) {
+            errors[name] = '${value['error'] ?? 'server_error'}';
+            return null;
           }
+          return value;
+        } catch (e) {
+          final msg = '$e';
+          errors[name] = msg.length > 140 ? msg.substring(0, 140) : msg;
+          return null;
         }
-        payload = {
-          'ok': true,
-          'at': now.millisecondsSinceEpoch,
-          'state': st,
-          'salaries': (sal['salaries'] as List?) ?? const [],
-          'jobs': (jobs['jobs'] as List?) ?? const [],
-          'products': products,
-        };
-      } catch (e) {
-        final msg = '$e';
-        payload = {
-          'ok': false,
-          'error': {'code': 'no_connection', 'message': msg.length > 140 ? msg.substring(0, 140) : msg},
-        };
       }
+
+      st = await attempt('state', link.state);
+      sal = await attempt('salaries', link.salaries);
+      jobs = await attempt('jobs', link.jobs);
+      lib = await attempt('library', () => link.library(_libSince));
+      final products = (lib?['products'] as List?) ?? const [];
+      double maxCreated = _libSince;
+      for (final item in products) {
+        if (item is Map && item['createdAt'] is num) {
+          final created = (item['createdAt'] as num).toDouble();
+          if (created > maxCreated) maxCreated = created;
+        }
+      }
+      final payload = <String, dynamic>{
+        'ok': st != null,
+        'at': now.millisecondsSinceEpoch,
+        if (st != null) 'state': st,
+        'salariesOk': sal != null,
+        if (sal != null) 'salaries': (sal['salaries'] as List?) ?? const [],
+        'jobsOk': jobs != null,
+        if (jobs != null) 'jobs': (jobs['jobs'] as List?) ?? const [],
+        'libraryOk': lib != null,
+        if (lib != null) 'products': products,
+        if (errors.isNotEmpty)
+          'partialErrors': errors.map((k, v) => MapEntry(k, v)),
+        if (st == null)
+          'error': {
+            'code': 'state_unavailable',
+            'message': errors['state'] ?? 'تعذر قراءة حالة الخادم'
+          },
+      };
       if (_disposed) return;
       final res = await _jsJson(
           'window.world && window.world.serverSync ? window.world.serverSync(${jsonEncode(jsonEncode(payload))}) : "{}"');

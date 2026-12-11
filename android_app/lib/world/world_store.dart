@@ -83,18 +83,26 @@ class WorldStore {
     }
 
     double clock = 8 * 60 + 30;
+    double offlineSeconds = 0;
     try {
       final meta = await _metaFile();
       if (await meta.exists()) {
         final m = jsonDecode(await meta.readAsString());
         final v = m is Map ? m['clockMinutes'] : null;
+        final savedAt = m is Map ? m['savedAtEpochMs'] : null;
         if (v is num && v.isFinite && v >= 0) clock = v.toDouble();
+        if (savedAt is num && savedAt.isFinite && savedAt > 0) {
+          // Catch-up محدود لتفادي قفزة ضخمة بعد انقطاع طويل أو تغيير ساعة الجهاز.
+          offlineSeconds = ((DateTime.now().millisecondsSinceEpoch - savedAt) / 1000)
+              .clamp(0, 900).toDouble();
+        }
       }
     } catch (_) {}
 
     return jsonEncode({
       'records': records,
       'clockMinutes': clock,
+      'offlineSeconds': offlineSeconds,
       'society': await _loadSociety(),
       // البذور الحالية: تُستعمل في الصفحة لترحيل السجلات القديمة (هوية/شخصية) دون استبدالها.
       'seeds': seeds,
@@ -153,7 +161,10 @@ class WorldStore {
     }
     final clock = decoded['clockMinutes'];
     if (clock is num && clock.isFinite && clock >= 0) {
-      await _atomicWrite(await _metaFile(), jsonEncode({'clockMinutes': clock}));
+      await _atomicWrite(await _metaFile(), jsonEncode({
+        'clockMinutes': clock,
+        'savedAtEpochMs': DateTime.now().millisecondsSinceEpoch,
+      }));
     }
   }
 
