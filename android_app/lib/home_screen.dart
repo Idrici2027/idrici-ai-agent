@@ -50,6 +50,7 @@ import 'sync_scheduler.dart';
 import 'world/world_brain_sink.dart';
 import 'world/world_controller.dart';
 import 'world/world_life_context.dart';
+import 'world/world_server_link.dart';
 import 'world/world_store.dart';
 import 'brain/brain_search.dart';
 import 'brain/experience_learning.dart';
@@ -142,6 +143,17 @@ class _HomeScreenState extends State<HomeScreen>
         labCall: _api.worldLabStage,
         dialogueCall: _api.worldDialogue,
         fileOpener: _openWorldFile,
+        serverLink: WorldServerLink(
+          state: _api.worldServerState,
+          salaries: _api.worldServerSalaries,
+          jobs: _api.worldLabJobs,
+          library: (since) => _api.worldLibrary(since: since),
+          startJob: (agentId, key) =>
+              _api.worldLabStartJob(agentId: agentId, idempotencyKey: key),
+          jobAction: _api.worldLabJobAction,
+          upload: _api.worldLibraryUpload,
+          download: _api.worldLibraryFile,
+        ),
       );
 
   void _setWorldExpanded(bool expanded) {

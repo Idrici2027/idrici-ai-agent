@@ -331,6 +331,14 @@ class ChatModelCatalog {
   }
 }
 
+/// ملف نُزّل من مكتبة العالم الدائمة مع البصمة التي أعلنها الخادم.
+class WorldFileDownload {
+  const WorldFileDownload(this.bytes, this.serverSha256);
+
+  final List<int> bytes;
+  final String? serverSha256;
+}
+
 class ChatApiException implements Exception {
   ChatApiException(this.message, {this.offline = false, this.statusCode});
 
@@ -751,6 +759,125 @@ class ChatApi {
   Future<Map<String, dynamic>> worldDialogue(Map<String, dynamic> request) {
     return _request('POST', _endpoint('/world/dialogue'),
         body: request, timeout: const Duration(seconds: 60));
+  }
+
+  // ---- الخادم الدائم للعالم (backend/world_server.py). المسارات الحقيقية فقط:
+  // GET /world/server/state | GET /world/server/salaries | GET/POST /world/lab/jobs |
+  // GET /world/lab/jobs/{id}/events | POST /world/lab/jobs/{id}/{pause|resume|stop} |
+  // GET /world/library | GET /world/library/file | POST /world/library/upload.
+  // (POST /world/server/tick يحتاج X-World-Worker-Key السري، فلا يستدعيه الهاتف أبداً: التحريك للعامل أو cron.)
+
+  static final RegExp _worldJobId = RegExp(r'^[A-Za-z0-9_.:\-]{1,130}$');
+
+  /// طلب JSON لنقاط الخادم الدائم. هذه النقاط ترد برفضها كـ {ok:false,error:{code,message}} مع 4xx،
+  /// فنُرجع ذلك الجسم (مع httpStatus) بدل رميه كي لا يضيع الرمز (duplicate_product / job_conflict ...).
+  /// أما 401/5xx وغيرها فتُرمى ChatApiException كبقية الطلبات.
+  Future<Map<String, dynamic>> _worldJson(
+    String method,
+    Uri uri, {
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    late http.Response response;
+    try {
+      response = method == 'GET'
+          ? await http.get(uri, headers: _headers).timeout(timeout)
+          : await http
+              .post(uri, headers: _headers, body: jsonEncode(body ?? {}))
+              .timeout(timeout);
+    } catch (e) {
+      throw ChatApiException('تعذر الاتصال بالخادم: $e', offline: true);
+    }
+    Map<String, dynamic> data = {};
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map<String, dynamic>) data = decoded;
+    } catch (_) {}
+    if (response.statusCode >= 200 && response.statusCode < 300) return data;
+    if (data['ok'] == false && data['error'] is Map) {
+      return {...data, 'httpStatus': response.statusCode};
+    }
+    throw ChatApiException(
+      data['detail']?.toString() ?? 'HTTP ${response.statusCode}',
+      statusCode: response.statusCode,
+    );
+  }
+
+  /// ساعة العالم الخادمية + المحافظ + الرواتب + المهام + عمر آخر نبضة (state.server.tickAgeSeconds).
+  Future<Map<String, dynamic>> worldServerState() =>
+      _worldJson('GET', _endpoint('/world/server/state'),
+          timeout: const Duration(seconds: 20));
+
+  /// كل الرواتب المصروفة خادمياً (صف واحد لكل وكيل وفترة).
+  Future<Map<String, dynamic>> worldServerSalaries() =>
+      _worldJson('GET', _endpoint('/world/server/salaries'),
+          timeout: const Duration(seconds: 20));
+
+  /// مهام المخبر الدائمة (مُعرّف دائم لكل مهمة، تُستأنف بعد إغلاق التطبيق).
+  Future<Map<String, dynamic>> worldLabJobs() =>
+      _worldJson('GET', _endpoint('/world/lab/jobs'),
+          timeout: const Duration(seconds: 20));
+
+  /// يبدأ مهمة بمفتاح تكرار: إعادة الإرسال بالمفتاح نفسه لا تنشئ مهمة ثانية.
+  Future<Map<String, dynamic>> worldLabStartJob({
+    required String agentId,
+    required String idempotencyKey,
+    String? kind,
+  }) =>
+      _worldJson('POST', _endpoint('/world/lab/jobs'),
+          body: {
+            'agentId': agentId,
+            'idempotencyKey': idempotencyKey,
+            if (kind != null) 'kind': kind,
+          },
+          timeout: const Duration(seconds: 20));
+
+  /// pause | resume | stop لمهمة موجودة (resume تعيد المهمة الفاشلة من آخر مرحلة دون فقد التقدم).
+  Future<Map<String, dynamic>> worldLabJobAction(String jobId, String action) {
+    if (!_worldJobId.hasMatch(jobId) ||
+        !const {'pause', 'resume', 'stop'}.contains(action)) {
+      throw ChatApiException('معرّف مهمة أو إجراء غير صالح.');
+    }
+    return _worldJson('POST', _endpoint('/world/lab/jobs/$jobId/$action'),
+        timeout: const Duration(seconds: 20));
+  }
+
+  /// منتجات المكتبة الدائمة (بياناتها الوصفية وبصمات ملفاتها فقط؛ الملف نفسه عبر worldLibraryFile).
+  Future<Map<String, dynamic>> worldLibrary({double since = 0}) =>
+      _worldJson('GET', _endpoint('/world/library', query: {'since': '$since'}),
+          timeout: const Duration(seconds: 40));
+
+  /// رفع عمل محلي إلى المكتبة الدائمة (الخادم يعيد فحص SHA-256 والنوع، ويمنع التكرار بـ workId+version).
+  Future<Map<String, dynamic>> worldLibraryUpload(Map<String, dynamic> product) =>
+      _worldJson('POST', _endpoint('/world/library/upload'),
+          body: product, timeout: const Duration(seconds: 120));
+
+  /// ينزّل ملف منتج. يعيد البايتات والبصمة التي أعلنها الخادم (X-Content-SHA256)؛ التحقق منها على المستدعي.
+  Future<WorldFileDownload> worldLibraryFile(String productId, String name) async {
+    final uri = _endpoint('/world/library/file',
+        query: {'product': productId, 'name': name});
+    late http.Response response;
+    try {
+      response = await http
+          .get(uri, headers: _headers)
+          .timeout(const Duration(seconds: 120));
+    } catch (e) {
+      throw ChatApiException('تعذر الاتصال بالخادم: $e', offline: true);
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      var detail = 'HTTP ${response.statusCode}';
+      try {
+        final d = jsonDecode(utf8.decode(response.bodyBytes));
+        if (d is Map && d['error'] is Map) {
+          detail = '${(d['error'] as Map)['code']}';
+        } else if (d is Map && d['detail'] != null) {
+          detail = '${d['detail']}';
+        }
+      } catch (_) {}
+      throw ChatApiException(detail, statusCode: response.statusCode);
+    }
+    return WorldFileDownload(
+        response.bodyBytes, response.headers['x-content-sha256']);
   }
 
   /// Everything the agent remembers (saved + learned facts).
