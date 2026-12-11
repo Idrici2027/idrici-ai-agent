@@ -10,12 +10,12 @@
   var CSS = '#agp{position:absolute;inset:0;background:rgba(10,16,26,.97);color:#e9f1fb;display:none;flex-direction:column;pointer-events:auto;z-index:20;font-size:13.5px;direction:rtl}' +
     '#agp *{box-sizing:border-box}#agp .hd{display:flex;align-items:center;gap:8px;padding:10px 10px 8px;border-bottom:1px solid #fff2;flex:0 0 auto}' +
     '#agp .hd h2{margin:0;font-size:15px;flex:1}#agp .bd{flex:1;overflow:auto;padding:10px;-webkit-overflow-scrolling:touch}' +
-    '#agp .idc{direction:rtl;text-align:right;background:linear-gradient(135deg,#1c3b5a,#17233a 60%,#10202f);border:1px solid #6fd0ff55;border-radius:16px;padding:12px;margin:0 0 8px;position:relative;overflow:hidden;box-sizing:border-box;max-width:100%}' +
-    '#agp .idc .cn{text-align:center;border-bottom:1px solid #6fd0ff33;padding-bottom:8px}#agp .idc .cn .lb{font-size:12px;opacity:.75}#agp .idc .no{font-family:monospace;font-size:20px;font-weight:800;letter-spacing:1.5px;direction:ltr;unicode-bidi:isolate;margin-top:2px;overflow-wrap:anywhere}#agp .idc .iss{font-size:12px;opacity:.85;margin-top:3px;direction:rtl;unicode-bidi:plaintext}' +
-    '#agp .idc .cb{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;margin-top:10px}#agp .idc .ph{flex:0 0 auto;width:92px;height:92px;border-radius:14px;background:#0d1826;border:1px solid #6fd0ff44;display:flex;align-items:center;justify-content:center;overflow:hidden}' +
-    '#agp .idc .inf{flex:1 1 150px;min-width:0}#agp .idc .inf .nm{font-size:18px;font-weight:800;overflow-wrap:anywhere}#agp .idc .inf .kv span:last-child{overflow-wrap:anywhere}' +
-    '#agp .idc .sg{margin-top:12px;border-top:1px dashed #6fd0ff66;padding-top:8px}#agp .idc .sg .lb{font-size:12px;opacity:.75}#agp .idc .sg .bx{height:54px;margin-top:4px;border:1px solid #6fd0ff55;border-radius:10px;background:#0d182688;display:flex;align-items:center;justify-content:center;padding:0 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:italic 700 22px/1 "Brush Script MT","Segoe Script",cursive,serif;color:#cfe8ff}' +
-    '#agp .idc .sg small,#agp .idc .fk{display:block;font-size:10px;opacity:.65;margin-top:4px;line-height:1.5}' +
+    '#agp .idc{direction:rtl;text-align:right;background-color:#e8f3ec;background-image:repeating-linear-gradient(135deg,rgba(26,111,75,.045) 0 2px,transparent 2px 10px),radial-gradient(circle at 80% 30%,rgba(255,255,255,.9),transparent 42%);color:#173f30;border:2px solid #2f8060;border-radius:10px;padding:14px;margin:0 0 8px;position:relative;overflow:hidden;box-sizing:border-box;max-width:100%;box-shadow:inset 0 0 0 4px rgba(47,128,96,.12)}' +
+    '#agp .idc .cn{text-align:center;border-bottom:2px solid rgba(35,111,78,.35);padding:2px 0 10px;position:relative}#agp .idc .cn .lb{font-size:18px;font-weight:900;letter-spacing:.3px;color:#17613f}#agp .idc .no{font-family:monospace;font-size:18px;font-weight:900;letter-spacing:1.5px;direction:ltr;unicode-bidi:isolate;margin-top:5px;overflow-wrap:anywhere;color:#173f30}#agp .idc .iss{display:none}' +
+    '#agp .idc .cb{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;margin-top:12px}#agp .idc .ph{flex:0 0 auto;width:118px;height:142px;border-radius:4px;background:#d4e5da;border:2px solid #2f8060;display:flex;align-items:center;justify-content:center;overflow:hidden}#agp .idc .ph img{width:100%;height:100%;object-fit:cover;display:block}' +
+    '#agp .idc .inf{flex:1 1 170px;min-width:0}#agp .idc .inf .nm{font-size:18px;font-weight:800;overflow-wrap:anywhere}#agp .idc .inf .kv{border-bottom:1px solid rgba(30,100,70,.17);padding:7px 0}#agp .idc .inf .kv span:first-child{color:#39775c;opacity:1;min-width:88px;font-weight:700}#agp .idc .inf .kv span:last-child{overflow-wrap:anywhere;color:#173f30;font-weight:700}' +
+    '#agp .idc .sg{margin-top:12px;border-top:1px solid rgba(30,100,70,.3);padding-top:8px}#agp .idc .sg .lb{font-size:12px;color:#39775c;font-weight:700}#agp .idc .sg .bx{height:62px;margin-top:4px;border:0;border-bottom:1px solid rgba(30,100,70,.35);border-radius:0;background:transparent;display:flex;align-items:center;justify-content:center;padding:0 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:italic 800 30px/1.2 "Segoe Script","Brush Script MT",cursive,serif;color:#123f2b;transform:rotate(-3deg);text-shadow:1px 1px 0 rgba(18,63,43,.12)}' +
+    '#agp .idc .sg small,#agp .idc .fk{display:none}' +
     '#agp .st{display:inline-block;border-radius:9px;padding:1px 8px;font-size:11px;background:#26344a;margin-inline-start:4px}#agp .st.ok{background:#1d5c43}#agp .st.warn{background:#6b5a1b}#agp .st.bad{background:#7d2b2b}' +
     '#agp button{font-family:inherit}#agp .b{border:0;border-radius:12px;padding:8px 12px;font-weight:700;font-size:12.5px;color:#e9f1fb;background:#26344a}' +
     '#agp .b.on{background:#2fb8a6;color:#04201c}#agp .b.red{background:#7d2b2b}#agp .row{position:static;inset:auto;display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;pointer-events:auto}' +
@@ -45,19 +45,25 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + S + '" height="' + S + '" viewBox="0 -8 64 72"><circle cx="32" cy="32" r="34" fill="' + c + '" opacity=".25"/><rect x="14" y="48" width="36" height="16" rx="5" fill="' + c + '"/><rect x="14" y="14" width="36" height="32" rx="8" fill="#f3f6fa"/><rect x="18" y="22" width="28" height="18" rx="5" fill="#16202e"/><rect x="23" y="27" width="6" height="6" rx="1" fill="#74ffee"/><rect x="35" y="27" width="6" height="6" rx="1" fill="#74ffee"/>' + hair + acc + '</svg>';
   }
   function av(rec, size) { var d = document.createElement('span'); d.innerHTML = svgAvatar(rec, size); d.style.cssText = 'display:inline-flex;flex:0 0 auto'; return d; }
+  function cardPhoto(id) { var img = document.createElement('img'); img.src = 'id_photos/' + String(id || 'zayd') + '.jpg'; img.alt = 'صورة الوكيل'; img.loading = 'eager'; return img; }
   function dmy(iso) { if (!iso) return '—'; var p = String(iso).split('-'); return p.length === 3 ? p[2] + ' / ' + p[1] + ' / ' + p[0] : String(iso); }
   var MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   /** «20 November 2026» (اسم الشهر بالإنجليزية بصيغة ثابتة لا تتأثر بلغة الجهاز). */
   function dateEn(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')); if (!m || +m[2] < 1 || +m[2] > 12) return '—'; return (+m[3]) + ' ' + MONTHS_EN[+m[2] - 1] + ' ' + m[1]; }
-  /** نموذج بطاقة الهوية بالترتيب المعتمد: رقم البطاقة ← تاريخ الإصدار ← الصورة+الاسم+اللقب+الميلاد+العمر+التخصص ← التوقيع ← التنويه. */
+  /** بطاقة تعريف الوكيل بتصميم أخضر، دون بيانات ميلاد أو تنويهات شكلية. */
   function cardModel(rec) {
-    var I = rec.identity || {}, P = rec.profile || {}, age = I.age || P.age, first = I.firstNameAr || I.nameAr || '', last = I.lastNameAr || P.surname || '', full = I.fullNameAr || (first + (last ? ' ' + last : ''));
+    var I = rec.identity || {}, P = rec.profile || {}, age = I.age || P.age;
+    var first = I.firstNameAr || I.nameAr || '', last = I.lastNameAr || P.surname || '';
+    var full = I.fullNameAr || (first + (last ? ' ' + last : ''));
     return {
-      header: { label: 'رقم بطاقة التعريف', number: I.cardNo || '—' },
-      issued: { label: 'تاريخ الإصدار', value: dateEn(I.cardIssued) },
-      body: { photo: true, name: first || '—', surname: last || '—', fullName: full || '—', birth: dmy(I.birthDate), birthNote: I.birthDateNote || 'تاريخ ميلاد افتراضي مولَّد للعالم الافتراضي وليس حقيقة شخصية', age: age ? age + ' سنة' : '—', specialty: I.specialty || P.specialty || '—' },
-      signature: { label: 'التوقيع', text: full || '—', note: 'توقيع بصري داخل العالم الافتراضي — ليس توقيعاً قانونياً' },
-      disclaimer: 'بطاقة تعريف داخل العالم الافتراضي فقط — ليست وثيقة حقيقية أو رسمية'
+      header: { label: 'بطاقة التعريف', number: I.cardNo || '—' },
+      body: {
+        name: first || '—', surname: last || '—', fullName: full || '—',
+        age: age ? age + ' سنة' : '—',
+        specialty: I.specialty || P.specialty || '—',
+        height: '1.70 م'
+      },
+      signature: { label: 'التوقيع', text: full || '—' }
     };
   }
   function durLabel(sec) { sec = Math.round(sec || 0); if (sec % 60 !== 0) return sec + ' ثانية'; var n = sec / 60; return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتان' : n + ' دقائق'; }
@@ -140,14 +146,23 @@
       var I = rec.identity;
       var M = cardModel(rec);
       bd.appendChild(h('div', { class: 'idc', dir: 'rtl', 'data-card': 'identity' }, [
-        h('div', { class: 'cn' }, [h('div', { class: 'lb', text: M.header.label }), h('div', { class: 'no', text: M.header.number }), h('div', { class: 'iss', text: M.issued.label + ': ' + M.issued.value })]),
+        h('div', { class: 'cn' }, [
+          h('div', { class: 'lb', text: M.header.label }),
+          h('div', { class: 'no', text: M.header.number })
+        ]),
         h('div', { class: 'cb' }, [
-          h('div', { class: 'ph' }, [av(rec, 84)]),
-          h('div', { class: 'inf' }, [kv('الاسم', M.body.name), kv('اللقب', M.body.surname), kv('تاريخ الميلاد', M.body.birth), kv('العمر', M.body.age), kv('التخصص', M.body.specialty)])]),
-        h('small', { class: 'fk', text: M.body.birthNote }),
-        h('div', { class: 'sg' }, [h('div', { class: 'lb', text: M.signature.label }), h('div', { class: 'bx', text: M.signature.text }), h('small', { text: M.signature.note })]),
-        h('small', { class: 'fk', text: M.disclaimer }),
-        I.formerNames && I.formerNames.length ? h('small', { class: 'fk', text: 'الاسم السابق في السجلات القديمة: ' + I.formerNames.join('، ') }) : null]));
+          h('div', { class: 'ph' }, [cardPhoto(r.id)]),
+          h('div', { class: 'inf' }, [
+            kv('الاسم', M.body.name), kv('اللقب', M.body.surname),
+            kv('العمر', M.body.age), kv('الطول', M.body.height),
+            kv('التخصص', M.body.specialty)
+          ])
+        ]),
+        h('div', { class: 'sg' }, [
+          h('div', { class: 'lb', text: M.signature.label }),
+          h('div', { class: 'bx', text: M.signature.text })
+        ])
+      ]));
       var c = h('div', { class: 'card' });
       var st = rec.univ && Uni.status(rec, w.society);
       [['المهنة', P.profession], ['الشخصية', rec.personality.summary], ['طريقة الكلام', rec.personality.speechStyle], ['الاهتمامات', (P.interests || []).join('، ')], ['الهوايات', (P.hobbies || []).join('، ')],
