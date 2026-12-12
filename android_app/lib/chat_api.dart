@@ -808,6 +808,57 @@ class ChatApi {
       _worldJson('GET', _endpoint('/world/server/state'),
           timeout: const Duration(seconds: 20));
 
+  /// لقطة محاكاة العالم الخادمية: مكان/نشاط/مزاج/أهداف كل وكيل + آخر مباراة + cursor الأحداث.
+  Future<Map<String, dynamic>> worldSimSnapshot() =>
+      _worldJson('GET', _endpoint('/world/sim/snapshot'),
+          timeout: const Duration(seconds: 20));
+
+  /// أحداث المحاكاة بعد cursor (حوارات، قراءة، دراسة، مباراة، رواتب، منتجات...). idempotent بالمؤشر.
+  Future<Map<String, dynamic>> worldSimEvents({int since = 0, int limit = 120}) =>
+      _worldJson('GET',
+          _endpoint('/world/sim/events', query: {'since': '$since', 'limit': '$limit'}),
+          timeout: const Duration(seconds: 20));
+
+  /// تشخيص الخادم الصادق (عامل/نبض/مزوّد AI/بحث/مهام/محاكاة).
+  Future<Map<String, dynamic>> worldServerHealth() =>
+      _worldJson('GET', _endpoint('/world/server/health'),
+          timeout: const Duration(seconds: 20));
+
+  static final RegExp _worldAgentId = RegExp(r'^[a-z]{2,12}$');
+
+  /// حالة دار الثقافة (لكل وكيل: سقف، آخر نجاح/خطأ، عدد المصادر) والمزوّدات المهيّأة.
+  Future<Map<String, dynamic>> worldCultureStatus() =>
+      _worldJson('GET', _endpoint('/world/culture/status'),
+          timeout: const Duration(seconds: 20));
+
+  Future<Map<String, dynamic>> worldCultureSources(String agentId) {
+    if (!_worldAgentId.hasMatch(agentId)) {
+      throw ChatApiException('معرّف وكيل غير صالح.');
+    }
+    return _worldJson('GET',
+        _endpoint('/world/culture/sources', query: {'agent': agentId, 'limit': '30'}),
+        timeout: const Duration(seconds: 20));
+  }
+
+  /// بحث يدوي واحد (يخضع للسقف اليومي على الخادم؛ الجلب يتم من الخادم فقط).
+  Future<Map<String, dynamic>> worldCultureSearch(String agentId, {String? query}) {
+    if (!_worldAgentId.hasMatch(agentId)) {
+      throw ChatApiException('معرّف وكيل غير صالح.');
+    }
+    return _worldJson('POST', _endpoint('/world/culture/search'),
+        body: {'agentId': agentId, if (query != null) 'query': query},
+        timeout: const Duration(seconds: 45));
+  }
+
+  /// يحوّل ما تعلّمه الوكيل إلى مشروع مخبر مرتبط بمصادره.
+  Future<Map<String, dynamic>> worldCultureProject(String agentId) {
+    if (!_worldAgentId.hasMatch(agentId)) {
+      throw ChatApiException('معرّف وكيل غير صالح.');
+    }
+    return _worldJson('POST', _endpoint('/world/culture/project'),
+        body: {'agentId': agentId}, timeout: const Duration(seconds: 20));
+  }
+
   /// كل الرواتب المصروفة خادمياً (صف واحد لكل وكيل وفترة).
   Future<Map<String, dynamic>> worldServerSalaries() =>
       _worldJson('GET', _endpoint('/world/server/salaries'),

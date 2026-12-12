@@ -153,6 +153,12 @@ class _HomeScreenState extends State<HomeScreen>
           jobAction: _api.worldLabJobAction,
           upload: _api.worldLibraryUpload,
           download: _api.worldLibraryFile,
+          simSnapshot: _api.worldSimSnapshot,
+          simEvents: (since) => _api.worldSimEvents(since: since),
+          cultureStatus: _api.worldCultureStatus,
+          cultureSources: _api.worldCultureSources,
+          cultureSearch: (id) => _api.worldCultureSearch(id),
+          cultureProject: _api.worldCultureProject,
         ),
       );
 
@@ -847,10 +853,14 @@ class _HomeScreenState extends State<HomeScreen>
       _syncScheduler.request(SyncTrigger.resumed);
     }
     if (_worldMode) {
-      // لا رسم ولا بطارية في الخلفية؛ ويُحفظ العالم عند الإيقاف.
+      // لا رسم ولا بطارية في الخلفية؛ ويُحفظ العالم عند الإيقاف الفعلي فقط.
+      // `inactive` حالة عابرة (نافذة نظام، إذن، انتقال، فتح ملف) لا تعني مغادرة العالم؛ إيقاف المحرك عندها
+      // كان يجمّد الساعة ثم لا يصل `resumed` في بعض المسارات. نوقف عند paused/hidden/detached فقط.
       if (state == AppLifecycleState.resumed) {
         _world?.activate();
-      } else {
+      } else if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.hidden ||
+          state == AppLifecycleState.detached) {
         _world?.deactivate();
       }
     }
