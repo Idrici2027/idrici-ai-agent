@@ -18,7 +18,21 @@ class WorldServerLink {
     required this.jobAction,
     required this.upload,
     required this.download,
+    this.simSnapshot,
+    this.simEvents,
+    this.cultureStatus,
+    this.cultureSources,
+    this.cultureSearch,
+    this.cultureProject,
   });
+
+  /// محاكاة العالم الخادمية ودار الثقافة (اختيارية: خادم أقدم أو وصلة اختبار بدونها تبقى تعمل كما كانت).
+  final Future<Map<String, dynamic>> Function()? simSnapshot;
+  final Future<Map<String, dynamic>> Function(int since)? simEvents;
+  final Future<Map<String, dynamic>> Function()? cultureStatus;
+  final Future<Map<String, dynamic>> Function(String agentId)? cultureSources;
+  final Future<Map<String, dynamic>> Function(String agentId)? cultureSearch;
+  final Future<Map<String, dynamic>> Function(String agentId)? cultureProject;
 
   final Future<Map<String, dynamic>> Function() state;
   final Future<Map<String, dynamic>> Function() salaries;

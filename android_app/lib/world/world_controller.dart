@@ -69,6 +69,12 @@ class WorldController {
   double _libSince = 0; // أحدث created_at حقيقي رأيناه من المكتبة الخادمية (يُعاد ضبطه كل جلسة: جلب كامل مرة واحدة)
   static const Duration _syncEvery = Duration(seconds: 45);
 
+  /// مفتاح عام ثابت لواجهة العالم: عند تكبير النافذة/تصغيرها تنتقل WorldView بين موضعين في شجرة الودجات؛
+  /// بدون GlobalKey كان Flutter يهدم الـWebView ويبنيه من جديد فيضيع حدث «ظاهر» وتتجمّد الساعة حتى
+  /// يخرج المستخدم إلى المحادثة ويعود. معه تُنقل نفس الواجهة (نفس العالم) من موضع إلى آخر.
+  final GlobalKey viewKey = GlobalKey(debugLabel: 'world_webview');
+  final List<Timer> _resumeKicks = <Timer>[];
+
   final ValueNotifier<WorldStatus> status =
       ValueNotifier<WorldStatus>(WorldStatus.idle);
   String errorText = '';
@@ -84,12 +90,36 @@ class WorldController {
     } else {
       _run('window.world && window.world.setActive && window.world.setActive(true)');
       _startServerSync();
+      _kickResume();
     }
+  }
+
+  /// يطلب من الصفحة التأكد أن حلقة العالم تعمل (يعيد تشغيلها إن كانت متوقفة، ولا يضاعفها إن كانت تعمل).
+  /// آمن للتكرار. يُستدعى بعد أي إعادة تركيب للـWebView (تكبير/تصغير النافذة، فتح لوحة، عودة من الخلفية).
+  void ensureRunning() {
+    _run('window.world && window.world.ensureRunning && window.world.ensureRunning()');
+  }
+
+  /// سلسلة قصيرة من طلبات الاستئناف بعد التركيب (الإطار التالي ثم 250ms ثم 1s ثم 3s)؛ تُلغى القديمة أولاً فلا تتراكم.
+  void _kickResume() {
+    if (_disposed) return;
+    _cancelResumeKicks();
+    for (final ms in const [0, 250, 1000, 3000]) {
+      _resumeKicks.add(Timer(Duration(milliseconds: ms), ensureRunning));
+    }
+  }
+
+  void _cancelResumeKicks() {
+    for (final t in _resumeKicks) {
+      t.cancel();
+    }
+    _resumeKicks.clear();
   }
 
   /// عند الخروج من العالم أو إيقاف التطبيق: يحفظ ويوقف حلقة الرسم.
   void deactivate() {
     if (_disposed || _web == null) return;
+    _cancelResumeKicks();
     _stopServerSync(); // لا مؤقت شبكة والعالم مغلق (بطارية/بيانات)
     _run('window.world && window.world.setActive && window.world.setActive(false)');
   }
@@ -166,6 +196,8 @@ class WorldController {
       unawaited(_handleDialogue(msg.substring(4)));
     } else if (msg == 'srv:sync' || msg == 'srv:sync:force') {
       unawaited(_syncServer(force: msg.endsWith(':force')));
+    } else if (msg.startsWith('cul:')) {
+      unawaited(_culture(msg.substring(4)));
     } else if (msg.startsWith('srvctl:')) {
       unawaited(_serverControl(msg.substring(7)));
     } else if (msg.startsWith('srvstart:')) {
@@ -329,6 +361,7 @@ class WorldController {
       st = await attempt('state', link.state);
       sal = await attempt('salaries', link.salaries);
       jobs = await attempt('jobs', link.jobs);
+      final simPayload = await _fetchSim(link, st);
       lib = await attempt('library', () => link.library(_libSince));
       final products = (lib?['products'] as List?) ?? const [];
       double maxCreated = _libSince;
@@ -357,6 +390,12 @@ class WorldController {
           },
       };
       if (_disposed) return;
+      // محاكاة العالم الخادمية تُمرَّر قبل بقية الدمج؛ فشلها لا يمنع الرواتب والمكتبة (يُعلَّم stale صراحة).
+      final simRes = await _jsJson(
+          'window.world && window.world.simSync ? window.world.simSync(${jsonEncode(jsonEncode(simPayload))}) : "{}"');
+      if (simRes != null && simRes['ok'] == true && simRes['cursor'] is num) {
+        _simCursor = (simRes['cursor'] as num).toInt();
+      }
       final res = await _jsJson(
           'window.world && window.world.serverSync ? window.world.serverSync(${jsonEncode(jsonEncode(payload))}) : "{}"');
       if (res == null || res['ok'] != true) return;
@@ -369,6 +408,106 @@ class WorldController {
       }
     } finally {
       _syncing = false;
+    }
+  }
+
+  int _simCursor = 0;
+
+  /// لقطة المحاكاة + أحداثها منذ آخر cursor (حتى 3 صفحات). عند أي فشل: ok=false فتعلّم الصفحة الحالة stale.
+  Future<Map<String, dynamic>> _fetchSim(
+      WorldServerLink link, Map<String, dynamic>? state) async {
+    final snapFn = link.simSnapshot, evFn = link.simEvents;
+    if (snapFn == null || evFn == null || state == null) {
+      return {'ok': false, 'error': {'code': 'sim_unavailable'}};
+    }
+    try {
+      final snap = await snapFn().timeout(const Duration(seconds: 20));
+      if (snap['ok'] != true) return {'ok': false, 'error': snap['error'] ?? {'code': 'sim_error'}};
+      final events = <dynamic>[];
+      var since = _simCursor;
+      final latest = (snap['cursor'] as num?)?.toInt() ?? 0;
+      if (latest < since) since = 0; // الخادم أُعيد بناؤه: نبدأ من جديد
+      for (var page = 0; page < 3; page++) {
+        final ev = await evFn(since).timeout(const Duration(seconds: 20));
+        if (ev['ok'] != true) break;
+        events.addAll((ev['events'] as List?) ?? const []);
+        since = (ev['cursor'] as num?)?.toInt() ?? since;
+        if (ev['more'] != true) break;
+      }
+      final health = state['health'];
+      return {
+        'ok': true,
+        'snapshot': snap,
+        'events': events,
+        if (health is Map) 'health': health,
+        'stale': health is Map && health['state'] == 'down',
+      };
+    } catch (e) {
+      return {'ok': false, 'error': {'code': 'sim_fetch_failed', 'message': '$e'.substring(0, '$e'.length > 140 ? 140 : '$e'.length)}};
+    }
+  }
+
+  static final RegExp _cultureAgent = RegExp(r'^[a-z]{2,12}$');
+
+  /// أوامر دار الثقافة من الصفحة: status | sources:<id> | search:<id> | project:<id>. التحقق من المعرّف هنا ثم على الخادم.
+  Future<void> _culture(String cmd) async {
+    final link = serverLink;
+    if (link == null || _web == null || _disposed) return;
+    final parts = cmd.split(':');
+    final kind = parts.first;
+    final id = parts.length > 1 ? parts[1] : null;
+    if (id != null && !_cultureAgent.hasMatch(id)) return;
+    Future<void> send(Map<String, dynamic> r) async {
+      if (_disposed) return;
+      await _jsJson(
+          'window.world && window.world.cultureResult ? window.world.cultureResult(${jsonEncode(jsonEncode(r))}) : "{}"');
+    }
+
+    Map<String, dynamic> fail(String type, Object e) => {
+          'type': type,
+          'agentId': id,
+          'ok': false,
+          'error': {'code': 'request_failed', 'message': '$e'.length > 160 ? '$e'.substring(0, 160) : '$e'},
+        };
+    Map<String, dynamic> wrap(String type, Map<String, dynamic> v) => v['ok'] == false
+        ? {'type': type, 'agentId': id, 'ok': false, 'error': v['error'] ?? {'code': 'server_error'}}
+        : {'type': type, 'agentId': id, 'ok': true, 'data': v};
+    try {
+      switch (kind) {
+        case 'status':
+          {
+            final f = link.cultureStatus;
+            if (f != null) await send(wrap('status', await f()));
+            break;
+          }
+        case 'sources':
+          {
+            final f = link.cultureSources;
+            if (f != null && id != null) await send(wrap('sources', await f(id)));
+            break;
+          }
+        case 'search':
+          {
+            final f = link.cultureSearch;
+            if (f != null && id != null) {
+              await send(wrap('search', await f(id)));
+              final s = link.cultureStatus;
+              if (s != null) await send(wrap('status', await s()));
+            }
+            break;
+          }
+        case 'project':
+          {
+            final f = link.cultureProject;
+            if (f != null && id != null) {
+              await send(wrap('project', await f(id)));
+              unawaited(_syncServer(force: true));
+            }
+            break;
+          }
+      }
+    } catch (e) {
+      await send(fail(kind, e));
     }
   }
 
@@ -541,6 +680,8 @@ class WorldController {
       _run('window.world && window.world.setExpanded && window.world.setExpanded(${v ? 'true' : 'false'})');
     }
     onExpandChanged?.call(v);
+    // تغيّر التخطيط يعيد تركيب الـWebView: لا نوقف المحرك ولا نعيد إنشاء العالم، فقط نتأكد من استمرار الحلقة.
+    if (_web != null && !_disposed) _kickResume();
   }
 
   /// يفتح لوحة الوكلاء (يكبّر النافذة تلقائياً). إن لم يجهز العالم يُفتح عند جاهزيته.
@@ -620,6 +761,7 @@ class WorldController {
     _run('window.world && window.world.flush && window.world.flush()');
     _disposed = true;
     _stopServerSync();
+    _cancelResumeKicks();
     _loadTimeout?.cancel();
     status.dispose();
   }
@@ -627,7 +769,7 @@ class WorldController {
 
 /// واجهة العالم داخل منصّة المجسم. تعرض حالة التحميل/الخطأ فوق الصفحة.
 class WorldView extends StatelessWidget {
-  const WorldView({super.key, required this.controller});
+  WorldView({Key? key, required this.controller}) : super(key: key ?? controller.viewKey);
 
   final WorldController controller;
 
