@@ -41,7 +41,7 @@
   function angleDiff(a, b) { var d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; }
   function pointInRect(x, z, r, pad) { pad = pad || 0; return x > r.x0 - pad && x < r.x1 + pad && z > r.z0 - pad && z < r.z1 + pad; }
 
-  var SIT_ACTS = { sit_tv: 1, eat: 1, learn: 1, read: 1, chat_sit: 1, balcony_sit: 1, rest: 1 };
+  var SIT_ACTS = { sit_tv: 1, eat: 1, learn: 1, read: 1, read_culture: 1, chat_sit: 1, balcony_sit: 1, rest: 1 };
 
   /* ------------------------------------------------------------ the record */
   // يكمل أي حقول ناقصة في السجل (ترقية/تلف) دون أن يمس ما هو موجود.
@@ -338,6 +338,13 @@
         if (rnd(r.rng) < 0.4) { var yb = this._pick(r, P.univ.spots.filter(function (q) { return q.act === 'chat_sit'; })); plan.push(G(yb)); plan.push(D('chat_sit', this._range(r, 10, 20), yb)); }
         break;
       }
+      case 'culture': {
+        var cs = spotsOf(this, P.culture, 'read_culture'), sh = spotsOf(this, P.culture, 'observe');
+        s = this._pick(r, cs);
+        plan = [G(s), D('read_culture', this._range(r, 30, 60), s)];
+        if (sh.length && rnd(r.rng) < 0.4) { var bs = this._pick(r, sh); plan.push(G(bs)); plan.push(D('observe', this._range(r, 4, 9), bs, { look: true })); }
+        break;
+      }
       case 'market': {
         var stalls = spotsOf(this, P.market, 'shop');
         var k = 2 + Math.floor(rnd(r.rng) * 2);
@@ -385,7 +392,7 @@
     return nid;
   };
 
-  var OPEN = { univ: [8, 17], market: [9, 20], stadium: [10, 22] };
+  var OPEN = { univ: [8, 17], market: [9, 20], stadium: [10, 22], culture: [9, 21] };
 
   World.prototype._isNight = function (r) {
     var h = this.hour(), s = r.rec.routine.sleepHour, w = r.rec.routine.wakeHour;
@@ -406,9 +413,11 @@
       market: this._open('market', 1) ? w.market : 0,
       stadium_play: this._open('stadium', 1.5) ? w.stadium_play : 0,
       stadium_watch: this._open('stadium', 1) ? w.stadium_watch : 0,
-      meet: w.meet
+      meet: w.meet,
+      culture: this._open('culture', 1) ? (w.culture != null ? w.culture : Math.max(0.4, 0.5 * (w.univ || 0))) : 0
     };
     var hour = this.hour();
+    this._serverBias(r, cand);
     if (cand.univ) {
       var nt = Soc.Uni.nextTask(rec, this.society);
       if (!nt || nt.type === 'waiting') cand.univ *= 0.25;
@@ -420,7 +429,7 @@
     if (needs.social < 0.35) { cand.meet = (cand.meet || 0.4) * 4; cand.market = (cand.market || 0) * 1.5; cand.stadium_watch = (cand.stadium_watch || 0) * 1.5; }
     // قرب موعد النوم: العودة للمنزل
     var toSleep = (rec.routine.sleepHour - hour + 24) % 24;
-    if (toSleep < 2) { ['univ', 'market', 'stadium_play', 'stadium_watch', 'stroll', 'meet'].forEach(function (k) { cand[k] = 0; }); cand.home_chill = (cand.home_chill || 1) * 2; }
+    if (toSleep < 2) { ['univ', 'market', 'stadium_play', 'stadium_watch', 'stroll', 'meet', 'culture'].forEach(function (k) { cand[k] = 0; }); cand.home_chill = (cand.home_chill || 1) * 2; }
     // لا نكرر نشاطاً متتالياً
     var rec3 = rec.state.recent || [];
     var total = 0, keys = Object.keys(cand);
@@ -491,6 +500,7 @@
     this.clock.minutes += dt * this.minutesPerSecond;
     var i;
     this._societyTick(dt);
+    this._pumpServerQueue(dt);
     for (i = 0; i < this.robots.length; i++) this._stepRobot(this.robots[i], dt);
     this._checkEncounters(dt);
     this._updateBall(dt);
@@ -602,15 +612,15 @@
     else if (was && !r.indoors) { this._emit('exit_home', { id: r.id, house: r.houseIdx }); this._log(r, 'exit', 'house_' + r.houseIdx); }
     // تحديد المكان العام الحالي
     var pl = null;
-    if (n.id.indexOf('univ:') === 0) pl = 'univ'; else if (n.id.indexOf('mk:') === 0) pl = 'market'; else if (n.id.indexOf('sd:') === 0) pl = 'stadium';
+    if (n.id.indexOf('univ:') === 0) pl = 'univ'; else if (n.id.indexOf('mk:') === 0) pl = 'market'; else if (n.id.indexOf('sd:') === 0) pl = 'stadium'; else if (n.id.indexOf('cu:') === 0) pl = 'culture';
     else if (n.owner != null) pl = 'house'; else pl = 'street';
-    if (pl !== r.place) { r.place = pl; if (pl === 'univ' || pl === 'market' || pl === 'stadium') { this._log(r, 'arrive', pl, pl); this._addExpOnce(r, pl); Soc.Mind.visit(this, r.rec, pl, { univ: 'الجامعة', market: 'السوق', stadium: 'الملعب' }[pl]); } }
+    if (pl !== r.place) { r.place = pl; if (pl === 'univ' || pl === 'market' || pl === 'stadium' || pl === 'culture') { this._log(r, 'arrive', pl, pl); this._addExpOnce(r, pl); Soc.Mind.visit(this, r.rec, pl, { univ: 'الجامعة', market: 'السوق', stadium: 'الملعب', culture: 'دار الثقافة' }[pl]); } }
   };
   World.prototype._addExpOnce = function (r, pl) {
     var c = r.rec.growth.counters, key = 'visit_' + pl;
     c[key] = (c[key] || 0) + 1;
     if (c[key] === 1) {
-      var names = { univ: 'الجامعة', market: 'السوق', stadium: 'الملعب' };
+      var names = { univ: 'الجامعة', market: 'السوق', stadium: 'الملعب', culture: 'دار الثقافة' };
       this._addExp(r, 'visited', 'زرتُ ' + names[pl] + ' لأول مرة في هذا العالم', pl);
     }
   };
@@ -657,7 +667,7 @@
   };
 
   World.prototype._closeCap = function (r, act) {
-    var pid = act === 'learn' || act === 'read' || act === 'chat_sit' ? 'univ' : act === 'shop' ? 'market' : act === 'play' || act === 'watch_game' ? 'stadium' : null;
+    var pid = act === 'learn' || act === 'read' || act === 'chat_sit' ? 'univ' : act === 'read_culture' ? 'culture' : act === 'shop' ? 'market' : act === 'play' || act === 'watch_game' ? 'stadium' : null;
     if (!pid) return null;
     var h = this.hour(), close = OPEN[pid][1];
     var left = (close - h) * 60;
@@ -671,7 +681,7 @@
     if (st.feed) needs.hunger = clamp(needs.hunger - 0.02 * m, 0, 1);
     if (st.act === 'cook') needs.hunger = clamp(needs.hunger - 0.004 * m, 0, 1);
     if (st.act === 'shop') needs.hunger = clamp(needs.hunger - 0.002 * m, 0, 1);
-    if (st.act === 'learn' || st.act === 'read') {
+    if (st.act === 'learn' || st.act === 'read' || st.act === 'read_culture') {
       st.xpT = (st.xpT || 0) + m;
       if (st.xpT >= 20) { st.xpT = 0; this._xp(r, 2, 'study'); this._skillUp(r, st.act === 'read' ? 'reading' : null); }
     }
@@ -1158,6 +1168,50 @@
     return r.rec;
   };
   // يُرجع السجلات التي تغيّرت منذ آخر استدعاء (أو الكل مع all=true).
+  /* ------------------------------------------------------------ خطة الخادم (server-authoritative)
+     الخادم يقرّر نشاط/مكان كل وكيل بخطوات 15 دقيقة عالَم ويستمر والتطبيق مغلق. المحرك المحلي هنا يُنفّذ ويرسم: حين تكون خطة الخادم «حديثة»
+     يُضخَّم وزن النشاط الموافق لها في _choose (فيتبعها الوكيل بحركة حقيقية)، وحين تتقادم (انقطاع/عامل متوقف) يعود القرار المحلي كما كان. */
+  var SERVER_ACT_TO_LOCAL = { study: 'univ', practice: 'stadium_play', exercise: 'stadium_play', watch: 'stadium_watch', market: 'market', social: 'meet', culture: 'culture', project: 'home_chill', routine: 'home_cook_eat', meal: 'home_cook_eat', rest: 'rest' };
+  World.prototype._serverBias = function (r, cand) {
+    var sp = this.serverPlan; if (!sp || !sp.fresh) return;
+    var a = sp.agents[r.id]; if (!a) return;
+    var k = SERVER_ACT_TO_LOCAL[a.activity];
+    if (k && cand[k] !== undefined && cand[k] > 0) { cand[k] *= 8; this.stats.serverSteered = (this.stats.serverSteered || 0) + 1; }
+  };
+  /* يستقبل {ok, snapshot, events, health, stale}. آمن للتكرار (cursor) ولا يُنشئ عالماً جديداً ولا يمسح حالة محلية. */
+  World.prototype.applyServerSim = function (p) {
+    var S = this.serverSim = this.serverSim || { cursor: 0, ring: [], stale: true, ok: false, fails: 0, at: null, health: null, queue: [] };
+    if (!p || p.ok !== true || !p.snapshot || !Array.isArray(p.snapshot.agents)) {
+      S.ok = false; S.stale = true; S.fails++; if (this.serverPlan) this.serverPlan.fresh = false;
+      return { ok: false, stale: true };
+    }
+    var h = p.health || null, down = h && h.state === 'down';
+    S.ok = true; S.health = h; S.at = p.snapshot.worldMinutes; S.stale = !!(p.stale || down); S.fails = 0;
+    var agents = {}; var self = this;
+    p.snapshot.agents.forEach(function (a) { if (a && self.byId[a.id]) agents[a.id] = { activity: String(a.activity), place: String(a.place), mood: a.mood, energy: a.energy, goals: a.goals || [], why: a.why || [], studyMinutes: a.studyMinutes }; });
+    this.serverPlan = { fresh: !S.stale, agents: agents, minutes: p.snapshot.worldMinutes, lastMatch: p.snapshot.lastMatch || null };
+    var evs = Array.isArray(p.events) ? p.events.filter(function (e) { return e && typeof e.seq === 'number' && e.seq > S.cursor; }).sort(function (a, b) { return a.seq - b.seq; }) : [];
+    var applied = 0;
+    evs.forEach(function (e, i) {
+      S.cursor = e.seq; S.ring.push({ seq: e.seq, kind: e.kind, text: String(e.text || '').slice(0, 200), agentId: e.agentId || null, otherId: e.otherId || null, minutes: e.minutes });
+      if (S.ring.length > 300) S.ring.shift(); applied++;
+      var ra = e.agentId && self.byId[e.agentId], rb = e.otherId && self.byId[e.otherId], recent = i >= evs.length - 4;
+      if (e.kind === 'dialogue' && ra && rb && recent && e.payload && Array.isArray(e.payload.lines)) {
+        e.payload.lines.slice(0, 3).forEach(function (ln, j) { var sp = self.byId[ln.speaker]; if (sp) S.queue.push({ t: 1.2 + j * 3.4, id: sp.id, text: String(ln.text || '').slice(0, 160) }); });
+        self._addExp(ra, 'chat', 'تحدثت مع ' + rb.rec.identity.fullNameAr + ' (من الخادم)', null); self._addExp(rb, 'chat', 'تحدثت مع ' + ra.rec.identity.fullNameAr + ' (من الخادم)', null);
+      } else if ((e.kind === 'reading' || e.kind === 'product' || e.kind === 'project_done' || e.kind === 'match') && ra) { self._addExp(ra, 'server_event', String(e.text || '').slice(0, 140), null); }
+    });
+    if (S.queue.length > 12) S.queue.splice(0, S.queue.length - 12);
+    return { ok: true, stale: S.stale, applied: applied, cursor: S.cursor };
+  };
+  World.prototype._pumpServerQueue = function (dt) {
+    var S = this.serverSim; if (!S || !S.queue.length) return;
+    for (var i = S.queue.length - 1; i >= 0; i--) {
+      var q = S.queue[i]; q.t -= dt;
+      if (q.t <= 0) { var r = this.byId[q.id]; if (r && !r.summoned && !r.inter && !(r.bubble && r.bubble.kind === 'thinking')) this._say(r, q.text, 'ai'); S.queue.splice(i, 1); }
+    }
+  };
+
   World.prototype.collect = function (all) {
     var out = {}, self = this;
     this.robots.forEach(function (r) {

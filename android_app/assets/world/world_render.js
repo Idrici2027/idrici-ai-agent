@@ -12,6 +12,7 @@
   else root.WorldRender = factory(root.WorldLayout, root.WorldEngine);
 })(typeof self !== 'undefined' ? self : this, function (L, E) {
   'use strict';
+  var Cul = (typeof module === 'object' && module.exports) ? require('./world_culture_client.js') : (typeof self !== 'undefined' ? self.WorldCulture : null);
 
   /* ---------------------------------------------------------------- math */
   function m4() { return new Float32Array(16); }
@@ -141,12 +142,12 @@
   var ACT_AR = {
     idle: 'يفكر', sleep: 'نائم', home_chill: 'يسترخي في البيت', home_cook_eat: 'يطبخ ويأكل', home_balcony: 'في الشرفة',
     home_wander: 'يتجول في البيت', stroll: 'يتجول في الشوارع', observe: 'يراقب المحيط', rest: 'يستريح على مقعد',
-    univ: 'في الجامعة', market: 'في السوق', stadium_play: 'يلعب كرة القدم', stadium_watch: 'يشاهد المباراة', meet: 'يبحث عن صديق',
+    univ: 'في الجامعة', culture: 'في دار الثقافة', market: 'في السوق', stadium_play: 'يلعب كرة القدم', stadium_watch: 'يشاهد المباراة', meet: 'يبحث عن صديق',
     talking: 'يتحدث مع روبوت آخر', chat_with_user: 'يتحدث معك'
   };
   var DO_AR = {
     sleep: 'نائم', sit_tv: 'يشاهد التلفاز', watch_tv: 'يشاهد التلفاز', cook: 'يطبخ', eat: 'يأكل', fridge: 'عند الثلاجة', wash: 'في الحمام',
-    balcony_sit: 'يجلس في الشرفة', observe: 'يراقب', learn: 'يتعلم', read: 'يقرأ', shop: 'يتسوق', play: 'يلعب الكرة',
+    balcony_sit: 'يجلس في الشرفة', observe: 'يراقب', learn: 'يتعلم', read: 'يقرأ', read_culture: 'يقرأ في دار الثقافة', shop: 'يتسوق', play: 'يلعب الكرة',
     watch_game: 'يشاهد المباراة', chat_sit: 'يجلس ويتحدث', rest: 'يستريح', stand: 'واقف'
   };
 
@@ -214,6 +215,10 @@
     /* ------------------------------------------------------------ state */
     var world = null, cam = new Camera(), W = 1, Hh = 1, dpr = 1;
     var scAcc = 0, selected = null, active = true, running = false, lastT = 0, accum = 0, lastSave = 0, fpsEma = 30;
+    // حلقة الرسم: «جيل» لكل تشغيل؛ أي نداء rAF من جيل قديم يموت بصمت، فلا تتضاعف الحلقات أبداً
+    // حتى لو تبادل setActive(false/true) بسرعة قبل أن يُنفَّذ النداء المعلّق (كان ذلك يسرّع العالم ويكرر التحديث).
+    var loopGen = 0, framesRun = 0, lastFrameWall = 0, loopStarts = 0;
+    function wallNow() { return win.performance && win.performance.now ? win.performance.now() : 0; }
     var vp = m4();
     var els = { houses: {}, places: {}, names: {}, bubbles: {}, badges: {} };
     var overlay = $('overlay');
@@ -523,9 +528,23 @@
       });
     }
 
+    function makeFrame(gen) {
+      var f = function (now) {
+        if (!running || gen !== loopGen) return; // حلقة قديمة أو متوقفة
+        win.requestAnimationFrame(f);
+        frame(now);
+      };
+      return f;
+    }
+
+    function startLoop() {
+      loopGen++; loopStarts++; running = true;
+      lastT = wallNow(); lastFrameWall = lastT;
+      win.requestAnimationFrame(makeFrame(loopGen));
+    }
+
     function frame(now) {
-      if (!running) return;
-      win.requestAnimationFrame(frame);
+      lastFrameWall = wallNow(); framesRun++;
       var dt = (now - lastT) / 1000;
       if (dt < 1 / 32) return; // سقف ~30 إطاراً/ث لتوفير البطارية
       lastT = now; if (dt > 0.25) dt = 0.25;
@@ -560,8 +579,18 @@
 
     function setActive(v) {
       active = !!v;
-      if (active) { if (!running) { running = true; lastT = win.performance ? win.performance.now() : 0; win.requestAnimationFrame(frame); } }
-      else { running = false; flushMind(); save(true); }
+      if (active) { if (!running) startLoop(); }
+      else { running = false; loopGen++; flushMind(); save(true); }
+    }
+
+    // حارس الاستئناف: يُستدعى من الصفحة/Flutter. إن كان المطلوب «نشطاً» ولا حلقة حيّة (أو توقفت الإطارات
+    // أكثر من staleMs رغم أن الصفحة ظاهرة) تُعاد الحلقة بجيل جديد دون إنشاء عالم جديد ولا فقد حالة.
+    function ensureRunning(staleMs) {
+      active = true;
+      if (!running) { startLoop(); return 'started'; }
+      var lim = staleMs > 0 ? staleMs : 2500;
+      if (wallNow() - lastFrameWall > lim) { startLoop(); return 'restarted'; }
+      return 'ok';
     }
 
     /* ---------------------------------------------------------- picking */
@@ -657,6 +686,8 @@
     var api = {
       load: function (json) { try { load(typeof json === 'string' ? JSON.parse(json) : json); } catch (e) { bridge('error:load:' + (e && e.message)); } },
       setActive: setActive,
+      ensureRunning: ensureRunning,
+      loopInfo: function () { return { gen: loopGen, running: running, active: active, frames: framesRun, starts: loopStarts }; },
       flush: function () { flushMind(); save(true); },
       universityNeeds: function () {
         if (!world) return '[]';
@@ -676,6 +707,8 @@
       openFile: function (rel) { bridge('libopen:' + rel); },
       // الخادم الدائم: Flutter يجلب JSON الخادم ويمرّره هنا؛ الدمج والتحقق في E.lab (قابل للاختبار بلا WebView)
       serverSync: function (json) { try { var p = typeof json === 'string' ? JSON.parse(json) : json; if (world) return JSON.stringify(E.lab.applyServerSync(world, p)); } catch (e) { bridge('error:srv:' + (e && e.message)); } return '{}'; },
+      simSync: function (json) { try { var p = typeof json === 'string' ? JSON.parse(json) : json; if (world) return JSON.stringify(world.applyServerSim(p)); } catch (e) { bridge('error:simsync:' + (e && e.message)); } return '{}'; },
+      cultureResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world && Cul) return JSON.stringify(Cul.apply(world, r)); } catch (e) { bridge('error:culture:' + (e && e.message)); } return '{}'; },
       serverUploadResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world) return E.lab.applyUploadResult(world, r); } catch (e) { bridge('error:srvup:' + (e && e.message)); } return false; },
       serverFileResult: function (json) { try { var r = typeof json === 'string' ? JSON.parse(json) : json; if (world) return JSON.stringify(E.lab.applyFileResult(world, r)); } catch (e) { bridge('error:srvfile:' + (e && e.message)); } return '{}'; },
       labView: function () { return world ? E.lab.view(world) : null; },
@@ -685,7 +718,7 @@
     };
     setupLabels(); setupShopLabels();
     resize();
-    canvas.addEventListener('webglcontextlost', function (e) { if (e.preventDefault) e.preventDefault(); running = false; bridge('error:contextlost'); });
+    canvas.addEventListener('webglcontextlost', function (e) { if (e.preventDefault) e.preventDefault(); running = false; loopGen++; bridge('error:contextlost'); });
     return api;
   }
 

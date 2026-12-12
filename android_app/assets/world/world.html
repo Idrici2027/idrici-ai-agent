@@ -80,6 +80,7 @@
 <script src="world_society.js"></script>
 <script src="world_economy.js"></script>
 <script src="world_lab.js"></script>
+<script src="world_culture_client.js"></script>
 <script src="world_engine.js"></script>
 <script src="world_render.js"></script>
 <script src="world_agents_ui.js"></script>
@@ -90,7 +91,7 @@
   function fail(t) { msg.style.display = 'flex'; msg.textContent = 'تعذّر تشغيل العالم الافتراضي: ' + t; post('error:' + t); }
   window.addEventListener('error', function (e) { post('error:js:' + (e && e.message)); });
   try {
-    if (!window.WorldLayout || !window.WorldSociety || !window.WorldEconomy || !window.WorldLab || !window.WorldEngine || !window.WorldRender) throw new Error('scripts');
+    if (!window.WorldLayout || !window.WorldSociety || !window.WorldEconomy || !window.WorldLab || !window.WorldCulture || !window.WorldEngine || !window.WorldRender) throw new Error('scripts');
     var app = window.WorldRender.create({ document: document, window: window, canvas: document.getElementById('gl'), bridge: post });
     var ui = null;
     try { ui = window.WorldAgentsUI.create({ document: document, bridge: post, getWorld: function () { var st = app._state(); return st && st.world; } }); } catch (e) { post('error:agents_ui:' + (e && e.message)); }
@@ -98,6 +99,8 @@
     window.world = {
       load: function (j) { app.load(j); msg.style.display = 'none'; setTimeout(function () { var l = document.getElementById('legend'); if (l) l.style.opacity = 0; }, 9000); app.setActive(true); },
       setActive: function (v) { window.__want = !!v; app.setActive(v); }, flush: app.flush,
+      ensureRunning: function () { if (window.__want && !document.hidden) return app.ensureRunning(); return 'idle'; },
+      loopInfo: app.loopInfo,
       nemoCall: app.nemoCall, nemoReply: app.nemoReply, nemoRelease: app.nemoRelease,
       follow: app.follow, overview: app.overview,
       universityNeeds: app.universityNeeds, notify: function (t) { if (ui) ui.notify(t); },
@@ -113,6 +116,9 @@
     };
     window.__want = true;
     document.addEventListener('visibilitychange', function () { if (document.hidden) app.setActive(false); else if (window.__want) app.setActive(true); });
+    // حارس واحد فقط (لا يتكرر): يمنع بقاء العالم مجمّداً إن ضاع حدث «ظاهر» أثناء إعادة تركيب الـWebView
+    // عند فتح الجامعة/السوق/المكتبة وتكبير النافذة. يعيد الحلقة نفسها دون إنشاء عالم جديد.
+    if (!window.__worldWatchdog) window.__worldWatchdog = setInterval(function () { try { if (window.__want && !document.hidden) app.ensureRunning(); } catch (e) {} }, 1500);
     post('page_ready');
   } catch (e) { fail(String(e && e.message || e)); }
 })();

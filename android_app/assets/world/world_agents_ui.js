@@ -144,10 +144,12 @@
           h('button', { class: 'b', text: '⚽ سجلات الملعب', on: { click: showStadium } }),
           h('button', { class: 'b', text: '🛒 سجلات السوق', on: { click: showMarket } }),
           h('button', { class: 'b', text: '💰 الاقتصاد والرواتب', on: { click: showEconomy } }),
+          h('button', { class: 'b', text: '🏛️ دار الثقافة', on: { click: function () { showCulture(); } } }),
           h('button', { class: 'b', text: '🔬 مخبر الأبحاث', on: { click: showLab } }),
           h('button', { class: 'b', text: '📚 مكتبة الأعمال', on: { click: showLibrary } }),
           h('button', { class: 'b', text: '📒 السجل العام', on: { click: showCommunity } })]);
         bd.appendChild(row);
+        bd.appendChild(serverStrip(w));
         var mb = h('div', { class: 'card' }); bd.appendChild(mb);
         function paintMatch() {
           clear(mb); var mv = w.matchView();
@@ -422,6 +424,57 @@
         var w = W(); bd.appendChild(h('div', { class: 'card' }, [h('b', { text: Econ.CURRENCY.nameAr + ' (' + Econ.CURRENCY.symbol + ')' }), h('small', { style: 'display:block;opacity:.75;margin-top:3px', text: Econ.CURRENCY.note + ' التقويم: 12 شهراً × 30 يوماً من 2026-12؛ الراتب يُصرف مرة لكل وكيل في كل شهر عالم عند 09:00.' })]));
         w.robots.forEach(function (r) { var sm = Econ.summary(w, r.rec); bd.appendChild(h('button', { class: 'ag', on: { click: function () { showAgent(r.id, 'fin'); } } }, [av(r.rec, 40), h('div', { style: 'flex:1' }, [h('b', { text: fullOf(r.id) }), h('small', { text: 'رصيد ' + money(sm.balance) + ' · راتب ' + money(sm.salary) + ' · ادخار ' + money(sm.savings) + ' · بحث ' + money(sm.budgets.research) })])])); });
       });
+    }
+
+    /* ------------------------------------------------------ حالة الخادم الحيّة + دار الثقافة */
+    function serverStrip(w) {
+      var S = w.serverSim, box = h('div', { class: 'card' });
+      if (!S || !S.ok) { box.appendChild(h('b', { text: '🖥️ حياة العالم على الخادم' })); box.appendChild(h('div', { style: 'opacity:.8;margin-top:3px;line-height:1.6', text: 'لا حالة خادمية بعد (غير متصل أو لم تتم أول مزامنة). الوكلاء يتصرفون محلياً فقط الآن؛ لا شيء يتقدم على الخادم من هذه الشاشة.' })); return box; }
+      var hs = S.health || {}, state = hs.state || 'unknown';
+      var ar = { ok: 'نشط', degraded: 'يعمل جزئياً', down: 'متوقف (لا نبضات حديثة)', unknown: 'غير معروف' }[state] || state;
+      box.appendChild(h('b', { text: '🖥️ حياة العالم على الخادم: ' + ar }));
+      if (S.stale) box.appendChild(h('div', { class: 'st warn', style: 'margin-top:4px', text: 'هذه آخر حالة معروفة وهي قديمة؛ الوكلاء الآن يتصرفون بقرارهم المحلي حتى تعود النبضات.' }));
+      (hs.reasons || []).slice(0, 3).forEach(function (r) { box.appendChild(h('div', { style: 'opacity:.8;margin-top:3px', text: '• ' + r })); });
+      box.appendChild(kv('وقت عالم الخادم', 'يوم ' + Math.floor((S.at || 0) / 1440) + ' · ' + String(Math.floor(((S.at || 0) / 60) % 24)).padStart(2, '0') + ':00'));
+      var last = S.ring.slice(-4).reverse();
+      last.forEach(function (e) { box.appendChild(h('div', { style: 'font-size:12px;opacity:.85;margin-top:2px', text: '· ' + e.text })); });
+      return box;
+    }
+
+    var culSig = '';
+    function cultureSig() { var w = W(), C = w && w.culture; return C ? JSON.stringify([C.updatedAt, C.error && C.error.code, C.busy]) : ''; }
+    function showCulture(sel, noFetch) {
+      var w0 = W(); if (!w0) return;
+      screen('🏛️ دار الثقافة', showList, function (bd) {
+        var w = W(), C = (window.WorldCulture ? window.WorldCulture.view(w) : { agents: {} });
+        if (!noFetch) bridge('cul:status'); culSig = cultureSig();
+        bd.appendChild(h('div', { class: 'card' }, [h('b', { text: 'ما هي؟' }), h('small', { style: 'display:block;opacity:.8;line-height:1.6;margin-top:3px', text: 'يقرأ الوكلاء هنا ما يجلبه الخادم من مصادر عامة (OpenAlex وCrossref وarXiv وويكيبيديا، وGoogle فقط إن كان مفعّلاً على الخادم). كل مصدر يظهر برابطه الأصلي وتاريخ الوصول؛ «تم التحقق من البيانات الوصفية» تعني أن الواجهة العامة أعادت السجل، لا أن المحتوى رُوجع. لا كتابة ولا تسجيل دخول على أي موقع.' })]));
+        if (C.error) bd.appendChild(h('div', { class: 'card st bad', text: 'تعذّر: ' + C.error.code + (C.error.message ? ' — ' + C.error.message : '') }));
+        if (C.providers) bd.appendChild(h('div', { class: 'card' }, Object.keys(C.providers).map(function (k) { return kv(k, C.providers[k].configured ? 'مهيّأ' : ('غير مهيّأ' + (C.providers[k].note ? ' — ' + C.providers[k].note : ''))); })));
+        if (C.auto != null) bd.appendChild(kv('البحث التلقائي من الخادم', C.auto ? 'مفعّل (بسقف يومي لكل وكيل)' : 'غير مفعّل على الخادم'));
+        w.robots.forEach(function (r) {
+          var id = r.id, X = C.agents[id] || { sources: [], learnings: [] }, stt = X.status || {};
+          var card = h('div', { class: 'card' }, [h('b', { text: r.rec.identity.fullNameAr + ' — ' + r.rec.identity.specialty })]);
+          card.appendChild(kv('مصادر محفوظة / ما تعلّمه', (stt.sources != null ? stt.sources : X.sources.length) + ' / ' + (stt.learnings != null ? stt.learnings : X.learnings.length)));
+          if (stt.dailyCap) card.appendChild(kv('بحث اليوم', stt.usedToday + ' / ' + stt.dailyCap + ' (يدوي ' + stt.manualUsedToday + ' / ' + stt.manualCap + ')'));
+          if (stt.lastStatus) card.appendChild(kv('آخر محاولة', (stt.lastStatus === 'ok' ? 'نجحت' : stt.lastStatus === 'failed' ? 'فشلت' : stt.lastStatus) + (stt.lastQuery ? ' — ' + stt.lastQuery : '')));
+          if (stt.lastError) card.appendChild(h('div', { class: 'st bad', style: 'margin-top:3px', text: 'آخر خطأ: ' + stt.lastError }));
+          var busy = C.busy && C.busy[id];
+          card.appendChild(h('div', { class: 'row', style: 'margin-top:6px' }, [
+            h('button', { class: 'b', text: busy ? 'جارٍ البحث…' : '🔎 ابحث الآن', on: { click: function () { if (C.busy) C.busy[id] = true; bridge('cul:search:' + id); showCulture(id, true); } } }),
+            h('button', { class: 'b', text: '📂 المصادر', on: { click: function () { bridge('cul:sources:' + id); showCulture(id, true); } } }),
+            h('button', { class: 'b', text: '💡 حوّل ما تعلّمه إلى مشروع', on: { click: function () { bridge('cul:project:' + id); notify('طُلب إنشاء مشروع مبني على ما تعلّمه الوكيل. يظهر في «مخبر الأبحاث» عند المزامنة إن قبله الخادم.'); } } })]));
+          if (sel === id || X.sources.length) {
+            X.learnings.slice(0, 3).forEach(function (l) { card.appendChild(h('div', { style: 'margin-top:5px;font-size:13px;line-height:1.55', text: '🧠 ' + l.text })); });
+            X.sources.slice(0, sel === id ? 8 : 2).forEach(function (s) {
+              card.appendChild(h('div', { style: 'margin-top:6px;font-size:12px;line-height:1.5;opacity:.92' }, [
+                h('div', { text: '📄 ' + s.title }), h('div', { style: 'opacity:.75', text: (s.authors || s.publisher || '') + (s.published ? ' · ' + s.published : '') + ' · ' + s.via + ' · وصول ' + (s.accessedIso || '') }),
+                h('div', { style: 'opacity:.75;direction:ltr;text-align:left;word-break:break-all', text: s.url }), h('div', { style: 'opacity:.75', text: 'التحقق: ' + (s.verification === 'metadata_verified' ? 'بيانات وصفية من الواجهة العامة (لم تُراجَع الصفحة)' : s.verification) })]));
+            });
+          }
+          bd.appendChild(card);
+        });
+      }, function () { if (cultureSig() !== culSig) showCulture(sel, true); });
     }
 
     /* ------------------------------------------------------ مخبر الأبحاث والمكتبة */

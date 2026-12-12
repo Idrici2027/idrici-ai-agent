@@ -590,6 +590,35 @@
     tree(14, 44, 0.9); tree(40.2, 44, 0.9);
   }
 
+  // «دار الثقافة»: مكتبة/قاعة قراءة غرب الجامعة. يربطها نقطة شارع بالشارع الثاني (st2:-420). الوكلاء يقرؤون هنا ما جلبه الخادم.
+  function buildCulture() {
+    var P = { id: 'culture', nameAr: 'دار الثقافة', kind: 'public', open: [9, 21], spots: [], icon: '🏛️' };
+    places.culture = P;
+    var x0 = -51, x1 = -38.5, z0 = 26, z1 = 40, cx = (x0 + x1) / 2, STONE = 0xe6dccb, ROOF = 0x7a5c8a;
+    add(cx, 0, 33, x1 - x0, 0.1, z1 - z0, STONE);
+    lowWall(x0, z0, x1, z0, [[cx - 1.4, cx + 1.4]], 0xd6c9b0);
+    lowWall(x0, z0, x0, z1, null, 0xd6c9b0); lowWall(x1, z0, x1, z1, null, 0xd6c9b0); lowWall(x0, z1, x1, z1, null, 0xd6c9b0);
+    [x0 + 0.8, cx - 2.2, cx + 2.2, x1 - 0.8].forEach(function (x) { add(x, 0, z0 - 0.4, 0.6, 3.2, 0.6, 0xf1ead9); });
+    add(cx, 3.2, z0 - 0.4, x1 - x0, 0.45, 1.0, ROOF); add(cx, 3.65, z0 - 0.4, 7, 0.55, 0.8, ROOF);
+    // رفوف الكتب على الجدار الخلفي والجانبين
+    [[cx, z1 - 0.9, 10, 0.5], [x0 + 0.7, 33, 0.5, 9], [x1 - 0.7, 33, 0.5, 9]].forEach(function (b, bi) {
+      add(b[0], 0, b[1], b[2], 2.2, b[3], COL.shelf);
+      for (var t = 0; t < 3; t++) for (var k = 0; k < (bi === 0 ? 10 : 8); k++) {
+        var bx = bi === 0 ? b[0] - 4.5 + k * 0.95 : b[0], bz = bi === 0 ? b[1] - 0.05 : 29.5 + k * 1.05;
+        add(bx, 0.3 + t * 0.62, bz, bi === 0 ? 0.6 : 0.35, 0.45, bi === 0 ? 0.35 : 0.6, [COL.bookA, COL.bookB, COL.bookC][(k + t) % 3]);
+      }
+    });
+    // طاولات القراءة (4) مع مقاعدها
+    var seats = [[cx - 3.2, 30.6], [cx + 3.2, 30.6], [cx - 3.2, 35.2], [cx + 3.2, 35.2]];
+    seats.forEach(function (q) { add(q[0], 0, q[1], 2.6, 0.8, 1.2, COL.table); add(q[0], 0.8, q[1], 0.5, 0.05, 0.4, COL.bookB); });
+    node('cu:yard', cx, 22.8, null, 'street'); node('cu:gate', cx, 24.4, null, 'spot'); node('cu:hall', cx, 28.2, null, 'spot');
+    edge('st2:-420', 'cu:yard'); edge('cu:yard', 'cu:gate'); edge('cu:gate', 'cu:hall');
+    seats.forEach(function (q, i) { addSpot(P, 'read' + i, q[0], q[1] - 1.15, 0, 1, 'read_culture', 'cu:hall'); });
+    addSpot(P, 'shelf0', cx - 2.5, z1 - 2.2, 0, 1, 'observe', 'cu:hall'); addSpot(P, 'shelf1', cx + 2.5, z1 - 2.2, 0, 1, 'observe', 'cu:hall');
+    P.entry = 'cu:gate'; P.rect = { x0: x0, x1: x1, z0: 25, z1: 40.5 }; P.labelPos = { x: cx, y: 4.3, z: 25.5 };
+    tree(x1 + 1.2, 44, 0.9); tree(x0 - 0.2, 44, 0.9);
+  }
+
   /* ------------------------------------------------------------------ build */
   buildTerrain();
   buildHouses();
@@ -597,6 +626,7 @@
   buildUniversity();
   buildMarket();
   buildStadium();
+  buildCulture();
 
   houses.forEach(function (h) {
     labels.push({ id: h.id, x: h.labelPos.x, y: h.labelPos.y, z: h.labelPos.z });
@@ -610,7 +640,7 @@
   var ACT_ICON = {
     sit_tv: '📺', watch_tv: '📺', cook: '🍳', eat: '🍽️', fridge: '🧊', sleep: '😴', wash: '🚿',
     balcony_sit: '🌤️', observe: '👀', learn: '📚', read: '📖', shop: '🛒', play: '⚽',
-    watch_game: '🏟️', chat_sit: '💬', rest: '🪑', stand: '', walk: ''
+    watch_game: '🏟️', read_culture: '📖', chat_sit: '💬', rest: '🪑', stand: '', walk: ''
   };
 
   return {
