@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+import csv
 import hashlib
 import io
 import json
@@ -304,6 +306,9 @@ def validate(ext: str, data: bytes) -> bool:
         if ext == "zip":
             with zipfile.ZipFile(io.BytesIO(data)) as z: return z.testzip() is None and len(z.namelist()) >= 2
         if ext == "md": return len(data.decode("utf-8")) > 20
+        if ext == "csv":
+            rows = [r for r in csv.reader(io.StringIO(data.decode("utf-8-sig"))) if any(c.strip() for c in r)]
+            return len(rows) >= 3 and len(rows[0]) >= 2 and all(len(r) == len(rows[0]) for r in rows)
     except Exception:
         return False
     return False
@@ -380,6 +385,9 @@ KIND_GUIDE = {
     "paper": "ورقة بحثية: ملخص، مقدمة، أعمال سابقة (من المصادر المتاحة فقط)، المنهجية المقترحة، النتائج المتوقعة، المحددات. لا تدّعِ إجراء تجارب أو نتائج مقاسة؛ هي مسودة/فكرة بحثية.",
     "app_project": "كود مصدري أصلي صغير لتطبيق؛ اكتب كل ملف بصيغة `=== المسار ===` ثم المحتوى، مع ملف اختبارات. لا تدّعِ أنه بُني أو اختُبر.",
     "painting": "لوحة تشكيلية.",
+    "ai_tool_project": "أداة/نموذج ذكاء اصطناعي صغير أصلي قابل للفحص: كود مصدري (Python) مع README موجز وملف اختبارات؛ اكتب كل ملف بصيغة `=== المسار ===` ثم المحتوى. لا تدّعِ تدريب نموذج ولا نتائج مقاسة ولا أنه شُغّل.",
+    "market_study": "دراسة سوق: مشكلة العميل، حجم الطلب المتوقع بافتراضات معلنة، منافسون من المصادر المتاحة فقط، خطة اختبار صغيرة. الجزء الأخير يضيف جدولاً بصيغة `=== table.csv ===` ثم أسطر CSV (ترويسة + 3 صفوف على الأقل بعدد أعمدة ثابت) بأرقام افتراضية معلَنة كافتراضات لا كحقائق.",
+    "feasibility_study": "دراسة جدوى: الفكرة، العملاء، التكاليف والإيرادات بافتراضات معلنة، المخاطر، قرار مقترح. الجزء الأخير يضيف جدولاً بصيغة `=== table.csv ===` ثم أسطر CSV (ترويسة + 3 صفوف على الأقل بعدد أعمدة ثابت) بأرقام افتراضية معلَنة كافتراضات لا كحقائق.",
 }
 
 
@@ -396,12 +404,16 @@ async def run_stage(req: dict, gen: Gen, fetch=default_fetch_json) -> dict[str, 
         if not j or not j.get("problem"): raise StageError("bad_model_output", "spot")
         return {"data": {"problem": str(j["problem"]), "opportunity": str(j.get("opportunity", ""))}, "origin": "server"}
     if st == "propose":
-        j = await ask_json(gen, sysm, f"النوع: {req.get('kindAr')}. {('المجال: ' + req['field']) if req.get('field') else ''}\nالمشكلة المرصودة: {json.dumps(work.get('spot'), ensure_ascii=False)}\nأعمالك السابقة (يجب أن يكون الجديد مختلفاً جوهرياً، أو امتداداً معلناً لأحدها):\n{prev_txt}\nمواضيع مرفوضة لتشابهها: {json.dumps(req.get('avoid') or [], ensure_ascii=False)}\nأجب JSON: {{\"title\":\"\",\"description\":\"\",\"summary\":\"\",\"keywords\":[\"\"],\"differsFrom\":\"كيف يختلف عن أعمالك السابقة\",\"extendsId\":null أو معرّف عمل سابق إن كان تطويراً له}}")
+        j = await ask_json(gen, sysm, f"النوع: {req.get('kindAr')}. {('المجال: ' + req['field']) if req.get('field') else ''}\nالمشكلة المرصودة: {json.dumps(work.get('spot'), ensure_ascii=False)}\nأعمالك السابقة (يجب أن يكون الجديد مختلفاً جوهرياً، أو امتداداً معلناً لأحدها):\n{prev_txt}\nمواضيع مرفوضة لتشابهها: {json.dumps(req.get('avoid') or [], ensure_ascii=False)}\n{('معرفة جديدة تعلّمتها من دار الثقافة (ابنِ فكرتك عليها إن ناسبت تخصصك): ' + json.dumps(work.get('seedIdeas'), ensure_ascii=False)) if work.get('seedIdeas') else ''}\nأجب JSON: {{\"title\":\"\",\"description\":\"\",\"summary\":\"\",\"keywords\":[\"\"],\"differsFrom\":\"كيف يختلف عن أعمالك السابقة\",\"extendsId\":null أو معرّف عمل سابق إن كان تطويراً له}}")
         if not j or not j.get("title") or not j.get("description"): raise StageError("bad_model_output", "propose")
         return {"data": {k: j.get(k) for k in ("title", "description", "summary", "keywords", "differsFrom", "extendsId")}, "origin": "server"}
     if st == "research":
         q_en = " ".join((work.get("keywords") or [])[:4]) if re.search(r"[A-Za-z]", " ".join(work.get("keywords") or [])) else (req.get("field") or "")
-        srcs = gather_sources(work.get("title") or "", q_en, fetch)
+        # الجلب متزامن (urllib): يُنفَّذ في خيط كي لا يجمّد حلقة الأحداث ولا يعلّق بقية المهام والتشخيص
+        found = await asyncio.to_thread(gather_sources, work.get("title") or "", q_en, fetch)
+        seeded = [dict(x) for x in (work.get("seedSources") or [])]
+        have = {x.get("url") for x in seeded}
+        srcs = seeded + [x for x in found if x.get("url") not in have]
         listing = "\n".join(f"[{i}] {s['title']} — {s.get('snippet', '')[:200]}" for i, s in enumerate(srcs, 1)) or "(لا مصادر متاحة الآن)"
         j = await ask_json(gen, sysm, f"العمل: {work.get('title')} — {work.get('description')}\nالمصادر المتاحة (الوحيدة المسموح الاستناد إليها):\n{listing}\nاكتب ملاحظات بحث قصيرة تلخّص ما يمكن الاستفادة منه ونقاط ما زال بحاجة إلى تحقق. أجب JSON: {{\"notes\":\"...\"}}")
         return {"data": {"sources": [{k: v for k, v in s.items() if k != "snippet"} for s in srcs], "notes": (j or {}).get("notes", "")}, "origin": "server" if srcs else "server_no_sources"}
@@ -449,12 +461,25 @@ async def produce(req: dict, gen: Gen) -> dict[str, Any]:
         pdf, pages = render_pdf(title, str(a.get("name")), subtitle, statement, None, notes, image=png)
         files = [_file_entry(f"{wid}_v{ver}.png", "png", "main", png), _file_entry(f"{wid}_v{ver}_preview.jpg", "jpg", "preview", jp), _file_entry(f"{wid}_v{ver}_statement.pdf", "pdf", "statement", pdf, pages)]
         extra["productState"] = "artwork"
-    elif kind == "app_project":
+    elif kind in ("app_project", "ai_tool_project"):
         fl = parse_files(content)
-        if not fl: raise StageError("no_source_files", "لم تنتج أجزاء التطبيق ملفات صالحة بصيغة === path ===")
-        readme = f"# {title}\n\n{work.get('description')}\n\n- حالة المنتج: ملفات مصدرية لم تُبنَ ولم تُختبر على جهاز.\n- APK: غير مبني (لا Android SDK على الخادم).\n- الملفات: {', '.join(fl)}\n"
+        if not fl: raise StageError("no_source_files", "لم تنتج أجزاء المشروع ملفات صالحة بصيغة === path ===")
+        has_tests = any(re.search(r"(^|/)(test_|tests?/)|_test\.", k) for k in fl)
+        if not has_tests: raise StageError("no_tests", "المشروع بلا ملف اختبارات؛ يُعاد كتابة آخر جزء")
+        if kind == "app_project":
+            readme = f"# {title}\n\n{work.get('description')}\n\n- حالة المنتج: ملفات مصدرية لم تُبنَ ولم تُختبر على جهاز.\n- APK: غير مبني (لا Android SDK على الخادم).\n- الملفات: {', '.join(fl)}\n"
+            extra["apk"] = {"built": False, "reason": "لا يوجد Android SDK على الخادم؛ الناتج مصدر فقط"}
+        else:
+            readme = f"# {title}\n\n{work.get('description')}\n\n- حالة المنتج: كود مصدري لم يُشغَّل على الخادم؛ لم يُدرَّب أي نموذج ولا توجد نتائج مقاسة.\n- الاختبارات مرفقة وتحتاج تشغيلاً عندك.\n- الملفات: {', '.join(fl)}\n"
         z = build_zip(fl, readme); files = [_file_entry(f"{wid}_v{ver}.zip", "zip", "main", z)]
-        extra["productState"] = "code"; extra["apk"] = {"built": False, "reason": "لا يوجد Android SDK على الخادم؛ الناتج مصدر فقط"}
+        extra["productState"] = "code"
+    elif kind in ("market_study", "feasibility_study"):
+        tables = parse_files(content)
+        csv_text = next((v for k, v in tables.items() if k.lower().endswith(".csv")), None)
+        if not csv_text or not validate("csv", csv_text.encode("utf-8")): raise StageError("no_table", "الجدول المطلوب غير صالح (ترويسة + 3 صفوف بأعمدة ثابتة)")
+        body_md = "\n\n".join(re.sub(r"^={3,}.*?={3,}\s*$[\s\S]*", "", c, flags=re.M).strip() for c in content).strip() or md
+        pdf, pages = render_pdf(title, str(a.get("name")), subtitle, body_md + "\n\n## الجدول المرفق\n\nمرفق ملف CSV بأرقام افتراضية معلنة كافتراضات تحتاج اختباراً ميدانياً.", srcs, notes)
+        files = [_file_entry(f"{wid}_v{ver}.pdf", "pdf", "main", pdf, pages), _file_entry(f"{wid}_v{ver}_table.csv", "csv", "table", csv_text.encode("utf-8"))]
     else:
         pdf, pages = render_pdf(title, str(a.get("name")), subtitle, md, srcs, notes, chapters_new_page=(kind == "novel"))
         files = [_file_entry(f"{wid}_v{ver}.pdf", "pdf", "main", pdf, pages)]

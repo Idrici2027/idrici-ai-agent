@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import world_lab as WL
+from world_culture import Culture, PROFILES as CULTURE_PROFILES
+from world_sim import WorldSim, SLOT_MIN
 
 # ------------------------------------------------------------------ ثوابت العالم (مطابقة لـ world_economy.js)
 CAL = {"epochYear": 2026, "epochMonth": 12, "monthDays": 30, "payHour": 9}
@@ -55,14 +57,14 @@ KINDS: dict[str, list[tuple[str, str, int, list[str], str]]] = {
     "lina": [("market_report", "تقرير سوق موثق", 3, ["pdf"], "document"), ("custody_security_guide", "دليل أمان المحافظ والحفظ", 3, ["pdf"], "document"),
              ("edu_token_design", "تصميم عملة تعليمية غير قابلة للتداول", 3, ["pdf"], "design"), ("portfolio_simulation", "محاكاة محفظة افتراضية", 3, ["pdf"], "document"),
              ("regulation_review", "مراجعة تنظيمية وفرص دخل قانونية", 3, ["pdf"], "document")],
-    "nemo": [("paper", "ورقة بحثية", 4, ["pdf"], "draft")],
-    "rakan": [("trade_report", "تقرير فكرة تجارية قابلة للاختبار", 3, ["pdf"], "document")],
+    "nemo": [("paper", "ورقة بحثية", 4, ["pdf"], "draft"), ("ai_tool_project", "أداة/نموذج ذكاء اصطناعي (مصدر واختبارات)", 6, ["zip"], "code")],
+    "rakan": [("trade_report", "تقرير فكرة تجارية قابلة للاختبار", 3, ["pdf"], "document"), ("market_study", "دراسة سوق وجداول", 3, ["pdf", "csv"], "document")],
     "maya": [("comms_plan", "خطة اتصال/محتوى", 3, ["pdf"], "document")],
     "tariq": [("app_project", "تطبيق (مصدر واختبارات)", 6, ["zip"], "code")],
     "noor": [("novel", "رواية/كتاب كامل", 10, ["pdf", "md"], "document")],
     "hadi": [("security_guide", "دليل دفاعي في الأمن السيبراني", 3, ["pdf"], "document")],
     "salma": [("painting", "لوحة تشكيلية أصلية", 1, ["png", "jpg", "pdf"], "artwork")],
-    "omar": [("startup_guide", "دليل مشروع إنترنت", 3, ["pdf"], "document")],
+    "omar": [("startup_guide", "دليل مشروع إنترنت", 3, ["pdf"], "document"), ("feasibility_study", "دراسة جدوى وجداول", 3, ["pdf", "csv"], "document")],
 }
 PAPER_FIELDS = ["Artificial Intelligence", "Data Mining", "Deep Learning", "Image Processing", "Agentic AI", "Generative AI", "Large Language Models", "Cloud Computing"]
 
@@ -71,10 +73,13 @@ STAGES = [("spot", 4, "research"), ("propose", 4, "research"), ("research", 12, 
 STAGE_IDX = {s[0]: i for i, s in enumerate(STAGES)}
 SIM_REJECT, SIM_EXTEND = 0.55, 0.3
 MAX_RETRIES = 4
+MAX_INFRA_RETRIES = 8      # بعد هذا العدد من فشل البنية المتتالي تتوقف المهمة (failed) وتبقى قابلة للاستئناف يدوياً بلا فقد تقدم
+STAGE_TIMEOUT_DEFAULT = 120.0
+REWRITE_CODES = ("no_tests", "no_table", "no_source_files")   # عيب في المحتوى لا في البنية: تُعاد كتابة آخر جزء مرة أو مرتين قبل الفشل
 BACKOFF_S = [60, 120, 240, 480]
 LEASE_S = 300
-RESEARCH_KINDS = {"paper", "market_report", "trade_report", "security_guide", "regulation_review", "custody_security_guide", "performance_analysis", "nutrition_guide"}
-MIME = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "zip": "application/zip", "md": "text/markdown; charset=utf-8"}
+RESEARCH_KINDS = {"market_study", "feasibility_study", "paper", "market_report", "trade_report", "security_guide", "regulation_review", "custody_security_guide", "performance_analysis", "nutrition_guide"}
+MIME = {"csv": "text/csv; charset=utf-8", "pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "zip": "application/zip", "md": "text/markdown; charset=utf-8"}
 MAX_FILE_BYTES = 12 * 1024 * 1024
 
 SCHEMA = """
@@ -90,6 +95,7 @@ CREATE TABLE IF NOT EXISTS products(id TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
   supersedes TEXT, product_state TEXT, evidence_level TEXT NOT NULL, verification TEXT NOT NULL, origin TEXT NOT NULL, sources TEXT NOT NULL, meta TEXT NOT NULL, created_at REAL NOT NULL, world_minutes REAL,
   UNIQUE(agent_id, title_norm, version), UNIQUE(work_id, version));
 CREATE TABLE IF NOT EXISTS product_files(product_id TEXT NOT NULL, name TEXT NOT NULL, ext TEXT NOT NULL, role TEXT, size INTEGER NOT NULL, sha256 TEXT NOT NULL, path TEXT NOT NULL, pages INTEGER, PRIMARY KEY(product_id, name));
+CREATE TABLE IF NOT EXISTS stage_health(stage TEXT PRIMARY KEY, ok_count INTEGER NOT NULL DEFAULT 0, err_count INTEGER NOT NULL DEFAULT 0, last_ok_at REAL, last_error_at REAL, last_error TEXT, last_code TEXT);
 CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state, next_run_at);
 CREATE INDEX IF NOT EXISTS idx_products_agent ON products(agent_id);
 """
@@ -142,28 +148,46 @@ Gen = Callable[[list[dict[str, str]]], Awaitable[str]]
 
 class WorldServer:
     def __init__(self, db_path: str | os.PathLike, data_dir: str | os.PathLike | None = None, gen: Gen | None = None, fetch: Callable[[str], Any] | None = None,
-                 now_fn: Callable[[], float] = time.time, worker_id: str | None = None, max_stages_per_day: int = 24):
+                 now_fn: Callable[[], float] = time.time, worker_id: str | None = None, max_stages_per_day: int = 24,
+                 stage_timeout: float | None = None, culture_fetch: Callable[[str], bytes] | None = None, culture_auto: bool | None = None, sim_enabled: bool = True):
         self.db_path = str(db_path); self.data_dir = Path(data_dir or (Path(self.db_path).parent / "world_data")); (self.data_dir / "library").mkdir(parents=True, exist_ok=True)
         self.gen, self.fetch, self.now_fn = gen, fetch or WL.default_fetch_json, now_fn
+        self.stage_timeout = float(stage_timeout if stage_timeout is not None else (os.getenv("IDRICI_WORLD_STAGE_TIMEOUT") or STAGE_TIMEOUT_DEFAULT))
+        self._gen_raw = gen
+        if gen is not None: self.gen = self._instrument(gen)
         self.worker_id = worker_id or f"w-{os.getpid()}-{uuid.uuid4().hex[:6]}"; self.max_stages_per_day = max_stages_per_day
         self._lock = threading.RLock()
         self.db = sqlite3.connect(self.db_path, timeout=30, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA busy_timeout=30000"); self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=NORMAL"); self.db.execute("PRAGMA busy_timeout=30000"); self.db.execute("PRAGMA foreign_keys=ON")
         with self._lock: self.db.executescript(SCHEMA)
         self.ensure_agents()
+        self.culture = Culture(self, fetch=culture_fetch, auto=culture_auto)
+        self.sim: WorldSim | None = WorldSim(self, ROSTER) if sim_enabled else None
 
     # ---------------------------------------------------------------- معاملات
     @contextlib.contextmanager
     def tx(self):
+        """معاملة؛ قابلة للتداخل (المتداخلة SAVEPOINT) كي تستدعي وحدات المحاكاة/الثقافة دوال تفتح معاملاتها داخل معاملة أكبر."""
         with self._lock:
-            self.db.execute("BEGIN IMMEDIATE")
+            depth = getattr(self, "_tx_depth", 0)
+            if depth == 0:
+                self.db.execute("BEGIN IMMEDIATE")
+            else:
+                self.db.execute(f"SAVEPOINT sp{depth}")
+            self._tx_depth = depth + 1
             try:
                 yield self.db
             except BaseException:
-                self.db.execute("ROLLBACK"); raise
+                self._tx_depth = depth
+                if depth == 0:
+                    self.db.execute("ROLLBACK")
+                else:
+                    self.db.execute(f"ROLLBACK TO sp{depth}"); self.db.execute(f"RELEASE sp{depth}")
+                raise
             else:
-                self.db.execute("COMMIT")
+                self._tx_depth = depth
+                self.db.execute("COMMIT" if depth == 0 else f"RELEASE sp{depth}")
 
     def _meta(self, k: str, default: str | None = None) -> str | None:
         r = self.db.execute("SELECT value FROM meta WHERE key=?", (k,)).fetchone(); return r["value"] if r else default
@@ -173,6 +197,41 @@ class WorldServer:
 
     def event(self, job_id: str, status: str, stage: str | None = None, message: str = "") -> None:
         self.db.execute("INSERT INTO job_events(job_id,ts,stage,status,message) VALUES(?,?,?,?,?)", (job_id, self.now_fn(), stage, status, message[:300]))
+
+    # ---------------------------------------------------------------- تشخيص ونبض
+    def _instrument(self, gen: Gen) -> Gen:
+        """يغلّف مولّد النموذج لتسجيل آخر نجاح/فشل (لا يغيّر السلوك). الحالة تُقرأ من health()."""
+        async def wrapped(messages):
+            try:
+                out = await gen(messages)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                self._note_gen(False, f"{type(e).__name__}: {str(e)[:140]}"); raise
+            self._note_gen(True, ""); return out
+        return wrapped
+
+    def _note_gen(self, ok: bool, err: str) -> None:
+        try:
+            with self.tx():
+                if ok: self._set_meta("gen_last_ok_at", self.now_fn()); self._set_meta("gen_ok_count", int(self._meta("gen_ok_count", "0") or 0) + 1)
+                else: self._set_meta("gen_last_error_at", self.now_fn()); self._set_meta("gen_last_error", err); self._set_meta("gen_err_count", int(self._meta("gen_err_count", "0") or 0) + 1)
+        except Exception:  # noqa: BLE001 — التشخيص لا يكسر العمل
+            pass
+
+    def _stage_note(self, stage: str, ok: bool, code: str = "", msg: str = "") -> None:
+        try:
+            with self.tx():
+                self.db.execute("INSERT OR IGNORE INTO stage_health(stage) VALUES(?)", (stage,))
+                if ok: self.db.execute("UPDATE stage_health SET ok_count=ok_count+1, last_ok_at=? WHERE stage=?", (self.now_fn(), stage))
+                else: self.db.execute("UPDATE stage_health SET err_count=err_count+1, last_error_at=?, last_error=?, last_code=? WHERE stage=?", (self.now_fn(), msg[:200], code, stage))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _phase(self, name: str, ok: bool, err: str = "") -> None:
+        with self.tx():
+            if ok: self._set_meta(f"hb_{name}_ok_at", self.now_fn())
+            else: self._set_meta(f"hb_{name}_err_at", self.now_fn()); self._set_meta(f"hb_{name}_err", err[:200])
 
     # ---------------------------------------------------------------- الساعة
     def clock_minutes(self) -> float:
@@ -277,7 +336,7 @@ class WorldServer:
     def job_events(self, jid: str) -> list[dict[str, Any]]:
         with self._lock: return [dict(r) for r in self.db.execute("SELECT ts,stage,status,message FROM job_events WHERE job_id=? ORDER BY id", (jid,))]
 
-    def start_job(self, agent_id: str, kind: str | None = None, idem: str | None = None) -> str | None:
+    def start_job(self, agent_id: str, kind: str | None = None, idem: str | None = None, seed: dict[str, Any] | None = None) -> str | None:
         """يبدأ مشروعاً جديداً للوكيل إن لم يكن لديه مشروع نشط. المفتاح idem يجعل إعادة الطلب لا تنشئ مشروعاً ثانياً."""
         spec = KINDS.get(agent_id)
         if not spec: return None
@@ -297,6 +356,7 @@ class WorldServer:
             jid = "job:" + idem if idem else f"job:{agent_id}:{n + 1}:{uuid.uuid4().hex[:6]}"
             work = {"kind": sel[0], "kindAr": sel[1], "chunks": sel[2], "exts": sel[3], "state": sel[4], "field": PAPER_FIELDS[counts[sel[0]] % len(PAPER_FIELDS)] if agent_id == "nemo" else None,
                     "avoid": [], "content": [], "proposeTries": 0, "revisions": 0, "version": 1, "extendsId": None, "issues": []}
+            if seed and (seed.get("sourceIds") or seed.get("ideas")): work["seed"] = {"sourceIds": [str(x) for x in (seed.get("sourceIds") or [])][:8], "ideas": [str(x)[:300] for x in (seed.get("ideas") or [])][:4]}
             now = self.now_fn()
             self.db.execute("INSERT INTO jobs(id,agent_id,kind,state,stage_idx,chunk,retries,next_run_at,work,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                             (jid, agent_id, sel[0], "running", 0, 0, 0, 0, json.dumps(work, ensure_ascii=False), 0, now, now))
@@ -343,6 +403,9 @@ class WorldServer:
             prev = [{"id": p["id"], "title": p["title"], "description": json.loads(p["meta"]).get("description", "")} for p in self.db.execute("SELECT id,title,meta FROM products WHERE agent_id=? ORDER BY created_at", (aid,))]
             lessons = [x for p in self.db.execute("SELECT meta FROM products WHERE agent_id=? ORDER BY created_at DESC LIMIT 3", (aid,)) for x in (json.loads(p["meta"]).get("lessons") or [])][:6]
         work = {k: w.get(k) for k in ("title", "description", "keywords", "summary", "spot", "sources", "plan", "issues", "notes")}
+        seed = w.get("seed") or {}
+        if seed:
+            work["seedSources"] = self.culture.sources_by_ids(aid, seed.get("sourceIds") or []); work["seedIdeas"] = seed.get("ideas") or []
         return {"stage": stage, "agent": a, "agentId": aid, "workId": r["id"], "kind": w["kind"], "kindAr": w["kindAr"], "exts": w["exts"], "version": w["version"], "previous": prev, "avoid": w["avoid"], "lessons": lessons,
                 "chunksTotal": w["chunks"], "chunk": r["chunk"], "content": w["content"], "work": work, "field": w.get("field")}
 
@@ -359,15 +422,23 @@ class WorldServer:
             self._release(jid, ver0, delay=3 * 3600, reason="budget"); return {"ok": False, "reason": "budget"}
         try:
             if self.gen is None: raise WL.StageError("no_provider", "لا مزوّد نموذج مضبوط")
-            out = await WL.run_stage(self._request(r, w), self.gen, self.fetch)
+            out = await asyncio.wait_for(WL.run_stage(self._request(r, w), self.gen, self.fetch), timeout=self.stage_timeout)
+        except asyncio.TimeoutError:
+            return self._fail(jid, ver0, w, key, "timeout", f"تجاوزت المرحلة {st} مهلة {self.stage_timeout:g}ث")
         except WL.StageError as e:
             return self._fail(jid, ver0, w, key, e.code, e.message)
         except Exception as e:  # noqa: BLE001 — فشل مزود/شبكة: بنية تحتية، يُسترد المبلغ
             return self._fail(jid, ver0, w, key, "provider_error", f"{type(e).__name__}: {str(e)[:150]}")
         try:
-            return self._apply(jid, ver0, w, st, out)
+            res = self._apply(jid, ver0, w, st, out)
         except WL.StageError as e:
             return self._fail(jid, ver0, w, key, e.code, e.message)
+        if res.get("ok"):
+            self._stage_note(st, True)
+            if res.get("productId") and self.sim is not None: self._emit_product(r, w, res["productId"])
+            if res.get("state") == "done" and self.sim is not None:
+                self.sim.emit("project_done", r["agent_id"], f"{ROSTER[r['agent_id']]['name']} أنهى مشروعه «{w.get('title')}»", ekey=f"job_done:{jid}", place="home", payload={"jobId": jid, "productId": res.get("productId") or r["product_id"]})
+        return res
 
     def _release(self, jid: str, ver: int, delay: float = 0, reason: str = "") -> None:
         with self.tx():
@@ -375,18 +446,26 @@ class WorldServer:
             if c.rowcount == 1 and reason: self.event(jid, "deferred", None, reason)
 
     def _fail(self, jid: str, ver: int, w: dict, key: str, code: str, msg: str) -> dict[str, Any]:
-        infra = code in ("provider_error", "no_provider", "font_missing", "reportlab_missing", "runtime", "too_large")
+        infra = code in ("provider_error", "no_provider", "font_missing", "reportlab_missing", "runtime", "too_large", "timeout")
+        rewrite = code in REWRITE_CODES
         with self.tx():
             r = self._job_row(jid)
             if not r or r["lease_owner"] != self.worker_id or r["state"] != "running" or r["version"] != ver: return {"ok": False, "reason": "stale"}
             if infra: self._refund_in_tx(key)
+            st_name = STAGES[r["stage_idx"]][0]
             retries = r["retries"] + (0 if infra else 1)
             infra_n = int(w.get("infraFails", 0)) + (1 if infra else 0); w["infraFails"] = infra_n if infra else 0
-            if not infra and retries >= MAX_RETRIES: state, delay = "failed", 0
-            else: state, delay = "running", BACKOFF_S[min((infra_n if infra else retries) - 1, len(BACKOFF_S) - 1)]
-            self.db.execute("UPDATE jobs SET state=?, retries=?, next_run_at=?, lease_owner=NULL, lease_until=0, last_error=?, work=?, version=version+1, updated_at=? WHERE id=?",
-                            (state, retries, self.now_fn() + delay, f"{code}: {msg}"[:300], json.dumps(w, ensure_ascii=False), self.now_fn(), jid))
-            self.event(jid, "stage_failed" if state == "running" else "failed", STAGES[r["stage_idx"]][0], f"{code}: {msg}")
+            idx, chunk = r["stage_idx"], r["chunk"]
+            if rewrite and w["revisions"] < 2 and w["chunks"] > 0:
+                w["revisions"] += 1; w["issues"] = (w.get("issues") or []) + [msg[:160]]; idx = STAGE_IDX["develop"]; chunk = w["chunks"] - 1; retries = 0
+                state, delay = "running", 5
+            elif infra and infra_n >= MAX_INFRA_RETRIES: state, delay = "failed", 0
+            elif not infra and retries >= MAX_RETRIES: state, delay = "failed", 0
+            else: state, delay = "running", BACKOFF_S[min((infra_n if infra else max(retries, 1)) - 1, len(BACKOFF_S) - 1)]
+            self.db.execute("UPDATE jobs SET state=?, stage_idx=?, chunk=?, retries=?, next_run_at=?, lease_owner=NULL, lease_until=0, last_error=?, work=?, version=version+1, updated_at=? WHERE id=?",
+                            (state, idx, chunk, retries, self.now_fn() + delay, f"{code}: {msg}"[:300], json.dumps(w, ensure_ascii=False), self.now_fn(), jid))
+            self.event(jid, "stage_failed" if state == "running" else "failed", st_name, f"{code}: {msg}")
+        self._stage_note(st_name, False, code, msg)
         return {"ok": False, "reason": code, "state": state}
 
     def _apply(self, jid: str, ver: int, w: dict, st: str, out: dict[str, Any]) -> dict[str, Any]:
@@ -466,6 +545,11 @@ class WorldServer:
             self.db.execute("INSERT INTO product_files(product_id,name,ext,role,size,sha256,path,pages) VALUES(?,?,?,?,?,?,?,?)", (pid, f["name"], f["ext"], f.get("role"), len(raw), sha, str(p.relative_to(self.data_dir)), f.get("pages")))
         return pid
 
+    def _emit_product(self, r, w: dict, pid: str) -> None:
+        aid = r["agent_id"]
+        self.sim.emit("product", aid, f"{ROSTER[aid]['name']} نشر في المكتبة: «{w.get('title')}»", ekey=f"product:{pid}", place="home", payload={"productId": pid, "kind": w.get("kind")})
+        self.sim.remember(aid, "product", f"أنجزت «{w.get('title')}» ونُشر في المكتبة", source=pid, weight=0.8, mkey=f"{aid}:product:{pid}")
+
     def _public_product(self, p) -> dict[str, Any]:
         files = [{"name": f["name"], "ext": f["ext"], "role": f["role"], "size": f["size"], "sha256": f["sha256"], "pages": f["pages"], "mime": MIME.get(f["ext"])} for f in self.db.execute("SELECT * FROM product_files WHERE product_id=? ORDER BY name", (p["id"],))]
         meta = json.loads(p["meta"])
@@ -537,14 +621,87 @@ class WorldServer:
         return {"ok": True, "id": pid, "duplicate": False}
 
     # ---------------------------------------------------------------- النبضة
-    async def tick(self, real_now: float | None = None, max_jobs: int = 3, start_jobs: bool = True) -> dict[str, Any]:
-        """نبضة واحدة آمنة للتكرار: تقدّم الساعة، تصرف الرواتب، تبدأ مشاريع للوكلاء العاطلين، وتنفّذ خطوات مستحقة (متوازية)."""
-        minutes = self.advance_clock(real_now); paid = self.pay_due(minutes)
-        started = self.start_idle_jobs(minutes) if (start_jobs and self.gen is not None) else []
-        now = self.now_fn(); claimed = [j for j in self._due_ids(now, max_jobs) if self._claim(j, now)]
-        results = await asyncio.gather(*(self.run_job_step(j) for j in claimed), return_exceptions=True) if claimed else []
-        ran = [x if isinstance(x, dict) else {"ok": False, "reason": type(x).__name__} for x in results]
-        return {"worldMinutes": round(minutes, 1), "paid": paid, "started": started, "ran": ran, "nextPayday": self.next_payday(minutes)}
+    async def tick(self, real_now: float | None = None, max_jobs: int = 3, start_jobs: bool = True, source: str = "worker") -> dict[str, Any]:
+        """نبضة واحدة آمنة للتكرار: تقدّم الساعة، تصرف الرواتب، تشغّل محاكاة العالم، بحث دار الثقافة التلقائي، تبدأ مشاريع للعاطلين، وتنفّذ خطوات مستحقة.
+        كل مرحلة معزولة: فشل واحدة يُسجَّل (hb_<phase>_err) ولا يمنع البقية. الساعة وحدها فشلها يوقف النبضة."""
+        t0 = self.now_fn()
+        with self.tx(): self._set_meta("hb_tick_start_at", t0); self._set_meta("hb_source", source)
+        minutes = self.advance_clock(real_now); self._phase("clock", True)
+        out: dict[str, Any] = {"worldMinutes": round(minutes, 1), "paid": [], "started": [], "ran": [], "sim": None, "culture": [], "errors": {}}
+        try:
+            out["paid"] = self.pay_due(minutes); self._phase("salary", True)
+            if self.sim is not None:
+                for pay in out["paid"]:
+                    self.sim.emit("salary", pay.get("agentId") or pay.get("agent_id"), f"صُرف راتب {pay.get('period')} ({pay.get('amount')} و.ع)", ekey=f"salary:{pay.get('agentId') or pay.get('agent_id')}:{pay.get('period')}", payload={"amount": pay.get("amount"), "period": pay.get("period")})
+        except Exception as e:  # noqa: BLE001
+            out["errors"]["salary"] = str(e)[:120]; self._phase("salary", False, f"{type(e).__name__}: {e}")
+        if self.sim is not None:
+            try:
+                out["sim"] = await self.sim.step(self.gen); self._phase("sim", True)
+            except Exception as e:  # noqa: BLE001
+                out["errors"]["sim"] = str(e)[:120]; self._phase("sim", False, f"{type(e).__name__}: {e}")
+        try:
+            if self.culture.auto:
+                prio = [a["id"] for a in self.sim.snapshot(0)["agents"] if a["wantsResearch"]] if self.sim is not None else []
+                out["culture"] = await asyncio.to_thread(self.culture.auto_step, 2, prio); self._phase("culture", True)
+        except Exception as e:  # noqa: BLE001
+            out["errors"]["culture"] = str(e)[:120]; self._phase("culture", False, f"{type(e).__name__}: {e}")
+        try:
+            out["started"] = self.start_idle_jobs(minutes) if (start_jobs and self.gen is not None) else []
+            now = self.now_fn(); claimed = [j for j in self._due_ids(now, max_jobs) if self._claim(j, now)]
+            results = await asyncio.gather(*(self.run_job_step(j) for j in claimed), return_exceptions=True) if claimed else []
+            out["ran"] = [x if isinstance(x, dict) else {"ok": False, "reason": type(x).__name__} for x in results]; self._phase("jobs", True)
+        except Exception as e:  # noqa: BLE001
+            out["errors"]["jobs"] = str(e)[:120]; self._phase("jobs", False, f"{type(e).__name__}: {e}")
+        with self.tx():
+            self._set_meta("hb_tick_end_at", self.now_fn()); self._set_meta("hb_tick_count", int(self._meta("hb_tick_count", "0") or 0) + 1)
+            if out["errors"]: self._set_meta("hb_last_error_at", self.now_fn()); self._set_meta("hb_last_error", json.dumps(out["errors"], ensure_ascii=False)[:300])
+            else: self._set_meta("hb_last_success_at", self.now_fn())
+        out["nextPayday"] = self.next_payday(minutes)
+        return out
+
+    def health(self) -> dict[str, Any]:
+        """تشخيص صادق بلا أسرار: «نشط» يعتمد على نبض حديث ونجاح آخر دورة، لا على أن HTTP يرد."""
+        now = self.now_fn(); env = os.environ
+        on = lambda k: str(env.get(k, "")).lower() in ("1", "true", "yes")  # noqa: E731
+        try: self.db.execute("SELECT 1").fetchone(); db_ok = True
+        except Exception: db_ok = False  # noqa: BLE001
+        m = lambda k, d=None: self._meta(k, d)  # noqa: E731
+        f = lambda v: float(v) if v not in (None, "") else None  # noqa: E731
+        interval = max(5.0, float(env.get("IDRICI_WORLD_TICK_SECONDS") or 30))
+        tick_end, tick_err_at, tick_ok_at = f(m("hb_tick_end_at")), f(m("hb_last_error_at")), f(m("hb_last_success_at"))
+        age = None if tick_end is None else round(max(0.0, now - tick_end), 1)
+        alive_limit = max(90.0, 3 * interval)
+        alive = age is not None and age <= alive_limit
+        with self._lock:
+            c = lambda q, *a: self.db.execute(q, a).fetchone()[0]  # noqa: E731
+            jobs = {"running": c("SELECT COUNT(*) FROM jobs WHERE state='running'"), "queued": c("SELECT COUNT(*) FROM jobs WHERE state='running' AND next_run_at<=? AND (lease_owner IS NULL OR lease_until<?)", now, now),
+                    "leased": c("SELECT COUNT(*) FROM jobs WHERE state='running' AND lease_owner IS NOT NULL AND lease_until>=?", now), "expiredLeases": c("SELECT COUNT(*) FROM jobs WHERE state='running' AND lease_owner IS NOT NULL AND lease_until<?", now),
+                    "paused": c("SELECT COUNT(*) FROM jobs WHERE state='paused'"), "failed": c("SELECT COUNT(*) FROM jobs WHERE state='failed'"), "done": c("SELECT COUNT(*) FROM jobs WHERE state='done'"),
+                    "stuck": [r["id"] for r in self.db.execute("SELECT id FROM jobs WHERE state='running' AND updated_at<? AND next_run_at<=? AND (lease_owner IS NULL OR lease_until<?)", (now - 1800, now, now))][:10]}
+            stages = [dict(r) for r in self.db.execute("SELECT * FROM stage_health ORDER BY stage")]
+        gen_ok, gen_err = f(m("gen_last_ok_at")), f(m("gen_last_error_at"))
+        reach = "unknown" if gen_ok is None and gen_err is None else ("reachable" if (gen_ok or 0) >= (gen_err or 0) else "failing")
+        cs = self.culture.status(); search_ok = [a["lastSuccessAt"] for a in cs["agents"] if a["lastSuccessAt"]]; search_err = [a["lastErrorAt"] for a in cs["agents"] if a["lastErrorAt"]]
+        simh = None
+        if self.sim is not None:
+            ls = self.sim.last_slot(); cur = int(self.clock_minutes() // SLOT_MIN)
+            simh = {"lastSlot": ls, "lagSlots": None if ls is None else max(0, cur - ls), "skippedSlots": int(m("sim_skipped_slots", "0") or 0), "leaseOwner": m("sim_lease_owner"), "events": self.sim.events(0, 1)["latest"]}
+        reasons: list[str] = []
+        if not db_ok: reasons.append("قاعدة البيانات غير متاحة")
+        if not alive: reasons.append("لا عامل ولا cron: " + ("لم تصل أي نبضة بعد" if age is None else f"آخر نبضة قبل {int(age)} ثانية"))
+        if tick_err_at and (tick_ok_at is None or tick_err_at > tick_ok_at): reasons.append("آخر دورة فشلت جزئياً: " + (m("hb_last_error") or ""))
+        if self.gen is None: reasons.append("مولّد الذكاء الاصطناعي غير مهيأ (لا مزوّد)")
+        elif reach == "failing": reasons.append("آخر استدعاء للمزوّد فشل: " + (m("gen_last_error") or ""))
+        if jobs["expiredLeases"]: reasons.append(f"{jobs['expiredLeases']} مهمة انتهى عقدها وستُستردّ في النبضة القادمة")
+        state = "down" if (not db_ok or not alive) else ("degraded" if reasons else "ok")
+        return {"ok": True, "state": state, "reasons": reasons, "now": round(now, 1), "api": True, "db": {"ok": db_ok},
+                "worker": {"configured": on("IDRICI_WORLD_WORKER"), "cronKeyConfigured": bool(env.get("IDRICI_WORLD_TICK_KEY")), "intervalSeconds": interval, "alive": alive, "aliveWindowSeconds": alive_limit, "lastTickAt": tick_end, "tickAgeSeconds": age,
+                           "lastSource": m("hb_source"), "tickCount": int(m("hb_tick_count", "0") or 0), "lastSuccessAt": tick_ok_at, "lastErrorAt": tick_err_at, "lastError": m("hb_last_error"), "workerId": self.worker_id,
+                           "phases": {p: {"okAt": f(m(f"hb_{p}_ok_at")), "errAt": f(m(f"hb_{p}_err_at")), "error": m(f"hb_{p}_err")} for p in ("clock", "salary", "sim", "culture", "jobs")}},
+                "ai": {"generatorConfigured": self.gen is not None, "providerReachability": reach, "lastOkAt": gen_ok, "lastErrorAt": gen_err, "lastError": m("gen_last_error"), "okCount": int(m("gen_ok_count", "0") or 0), "errorCount": int(m("gen_err_count", "0") or 0), "stageTimeoutSeconds": self.stage_timeout},
+                "search": {"publicSources": True, "auto": cs["auto"], "googleConfigured": cs["providers"]["google_cse"]["configured"], "lastSuccessAt": max(search_ok) if search_ok else None, "lastErrorAt": max(search_err) if search_err else None},
+                "jobs": jobs, "stages": stages, "sim": simh, "worldMinutes": round(self.clock_minutes(), 1)}
 
     def _tick_info(self) -> dict[str, Any]:
         """يخبر العميل إن كانت الساعة تتقدم فعلاً (عامل/cron نشط) بحسب ساعة الخادم نفسها لا ساعة الهاتف."""
@@ -561,7 +718,7 @@ class WorldServer:
             return {"worldMinutes": round(m, 1), "worldDay": int(m // 1440), "period": period_of_day(int(m // 1440))["id"], "nextPayday": self.next_payday(m), "wallets": self.wallets(),
                     "salaries": self.salaries(), "jobs": self.jobs(), "clock": {"mps": MPS, "maxGapSeconds": MAX_GAP_S, "clampedEvents": int(self._meta("clock_clamped_events", "0") or 0), "backwardEvents": int(self._meta("clock_backward_events", "0") or 0)},
                     "currency": {"id": "wu", "nameAr": "وحدة العالم", "virtual": True},
-                    "server": self._tick_info()}
+                    "server": self._tick_info(), "health": {k: v for k, v in self.health().items() if k in ("state", "reasons")}}
 
     async def run_forever(self, interval: float = 30.0) -> None:
         while True:
@@ -602,7 +759,12 @@ def make_world_server_router(get_server: Callable[..., WorldServer], require_api
             result = require_tick_key(worker_key)
             if hasattr(result, "__await__"):
                 await result
-        return {"ok": True, **(await server_for(owner_id).tick())}
+        else:   # راوتر بلا دالة مفتاح: لا نترك نقطة العامل مفتوحة أبداً
+            import hmac
+            expected = os.getenv("IDRICI_WORLD_TICK_KEY")
+            if not expected: raise HTTPException(status_code=503, detail="World tick endpoint is disabled; configure IDRICI_WORLD_TICK_KEY")
+            if not worker_key or not hmac.compare_digest(worker_key, expected): raise HTTPException(status_code=401, detail="Unauthorized world worker")
+        return {"ok": True, **(await server_for(owner_id).tick(source="cron"))}
 
     @router.get("/world/server/salaries")
     async def w_salaries(agent: str | None = None, owner_id: str = Depends(owner_dependency)):
@@ -657,5 +819,64 @@ def make_world_server_router(get_server: Callable[..., WorldServer], require_api
     async def w_upload(req: dict, owner_id: str = Depends(owner_dependency)):
         try: return {"ok": True, **server_for(owner_id).ingest_product(req)}
         except IntegrityError as e: return err(e.code, str(e), 409 if e.code in ("duplicate_product", "idempotency_conflict") else 400)
+
+    @router.get("/world/server/health")
+    async def w_health(owner_id: str = Depends(owner_dependency)):
+        return server_for(owner_id).health()
+
+    @router.get("/world/sim/snapshot")
+    async def w_sim_snapshot(owner_id: str = Depends(owner_dependency)):
+        sv = server_for(owner_id)
+        if sv.sim is None: return err("sim_disabled", "المحاكاة معطلة", 503)
+        return {"ok": True, **sv.sim.snapshot(), "stale": False, "serverNow": round(sv.now_fn(), 1), "tickAgeSeconds": sv._tick_info()["tickAgeSeconds"]}
+
+    @router.get("/world/sim/events")
+    async def w_sim_events(since: int = 0, limit: int = 100, agent: str | None = None, owner_id: str = Depends(owner_dependency)):
+        sv = server_for(owner_id)
+        if sv.sim is None: return err("sim_disabled", "المحاكاة معطلة", 503)
+        return {"ok": True, **sv.sim.events(since, limit, agent)}
+
+    @router.get("/world/sim/memories")
+    async def w_sim_memories(agent: str, kind: str | None = None, limit: int = 30, owner_id: str = Depends(owner_dependency)):
+        sv = server_for(owner_id)
+        if sv.sim is None or agent not in ROSTER: return err("bad_agent", "وكيل غير صالح")
+        return {"ok": True, "memories": sv.sim.memories(agent, kind, limit)}
+
+    @router.post("/world/sim/command")
+    async def w_sim_command(req: dict, owner_id: str = Depends(owner_dependency)):
+        sv = server_for(owner_id)
+        if sv.sim is None: return err("sim_disabled", "المحاكاة معطلة", 503)
+        r = sv.sim.command(str(req.get("agentId") or ""), str(req.get("action") or ""), req.get("args") if isinstance(req.get("args"), dict) else {})
+        return r if r.get("ok") else err(r["error"]["code"], r["error"]["message"], 400)
+
+    @router.get("/world/culture/status")
+    async def w_culture_status(agent: str | None = None, owner_id: str = Depends(owner_dependency)):
+        if agent is not None and agent not in ROSTER: return err("bad_agent", "وكيل غير صالح")
+        return {"ok": True, **server_for(owner_id).culture.status(agent)}
+
+    @router.get("/world/culture/sources")
+    async def w_culture_sources(agent: str, limit: int = 30, owner_id: str = Depends(owner_dependency)):
+        if agent not in ROSTER: return err("bad_agent", "وكيل غير صالح")
+        cu = server_for(owner_id).culture
+        return {"ok": True, "sources": cu.sources(agent, limit), "learnings": cu.learnings(agent, limit)}
+
+    @router.post("/world/culture/search")
+    async def w_culture_search(req: dict, owner_id: str = Depends(owner_dependency)):
+        agent = req.get("agentId")
+        if not isinstance(agent, str) or agent not in ROSTER: return err("bad_agent", "وكيل غير صالح")
+        q = req.get("query"); prov = req.get("provider")
+        if q is not None and not isinstance(q, str): return err("bad_query", "استعلام غير صالح")
+        r = await asyncio.to_thread(server_for(owner_id).culture.search, agent, q, prov if isinstance(prov, str) else None, "manual")
+        if r.get("ok"): return r
+        code = r["error"]["code"]; return err(code, r["error"]["message"], 429 if code == "daily_cap" else (503 if code in ("network_error", "dns_failed", "not_configured") or code.startswith("http_") else 400))
+
+    @router.post("/world/culture/project")
+    async def w_culture_project(req: dict, owner_id: str = Depends(owner_dependency)):
+        agent = req.get("agentId")
+        if not isinstance(agent, str) or agent not in ROSTER: return err("bad_agent", "وكيل غير صالح")
+        ids = req.get("learningIds"); kind = req.get("kind")
+        if kind is not None and (not isinstance(kind, str) or kind not in {x[0] for x in KINDS[agent]}): return err("bad_kind", "نوع مشروع غير صالح")
+        r = server_for(owner_id).culture.make_project(agent, [str(x) for x in ids][:8] if isinstance(ids, list) else None, kind)
+        return r if r.get("ok") else err(r["error"]["code"], r["error"]["message"], 409)
 
     return router
